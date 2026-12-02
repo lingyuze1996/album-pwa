@@ -1,11 +1,12 @@
-export const getThumbnailUrl = (id: string) => {
-  return `https://album.storage.daydayhealth.click/cdn-cgi/image/width=75/${encodeURIComponent(
-    id
-  )}/original`;
+export const getThumbnailUrl = (id: string): string => {
+  return `/api/media/${encodeURIComponent(id)}/thumb`;
 };
 
-export const getOriginalUrl = (id: string) => {
-  return `https://album.storage.daydayhealth.click/${encodeURIComponent(
-    id
-  )}/original`;
+export const getPreviewUrl = (id: string): string => {
+  return `/api/media/${encodeURIComponent(id)}/preview`;
+};
+
+export const getOriginalUrl = (id: string, download = false): string => {
+  const base = `/api/media/${encodeURIComponent(id)}/original`;
+  return download ? `${base}?download=1` : base;
 };

@@ -1,99 +1,272 @@
-import { fetchAuthSession } from 'aws-amplify/auth';
-import axios from 'axios';
+import type { ListMediaResponse, MediaItem } from '../../types/metadata';
+import type { Invite, User } from '../../types/user';
+import { processMediaFile } from '../utils/mediaProcessor';
 
-async function authHeader() {
-  const session = await fetchAuthSession();
-  const token = session.tokens?.idToken?.toString();
-  if (!token) {
-    throw new Error('No authentication token available');
+export class ApiError extends Error {
+  status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
   }
-  return { Authorization: `Bearer ${token}` };
 }
 
-const uploadSingleFile = async (
-  file: File,
-  headers: Record<string, string>
-) => {
-  const metadata = {
-    name: file.name,
-    size: file.size,
-    type: file.type,
-    lastModified: file.lastModified,
-  };
+async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, {
+    credentials: 'include',
+    ...init,
+  });
 
-  // Step 1: Initiate upload to get upload URL
-  const init = await fetch('/api/upload/init', {
+  if (!res.ok) {
+    let message = `Request failed (${res.status})`;
+    try {
+      const data = (await res.json()) as { error?: string };
+      if (data.error) message = data.error;
+    } catch {
+      // Non-JSON error body
+    }
+    throw new ApiError(res.status, message);
+  }
+
+  return (await res.json()) as T;
+}
+
+// ── Auth ──────────────────────────────────────────────────────────────────────
+
+export function getMe(): Promise<{ user: User | null; needsBootstrap: boolean }> {
+  return apiFetch('/api/auth/me');
+}
+
+export function bootstrapAdmin(params: {
+  bootstrapKey: string;
+  username: string;
+  displayName: string;
+  password: string;
+}): Promise<{ user: User }> {
+  return apiFetch('/api/auth/bootstrap', {
     method: 'POST',
-    body: JSON.stringify(metadata),
-    headers,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
   });
-
-  if (!init.ok) throw new Error('Failed to initiate upload');
-
-  const { uploadUrl, id } = await init.json();
-
-  // Step 2: Upload the file blob
-  await axios.put(uploadUrl, file, {
-    headers: {
-      'Content-Type': file.type,
-    },
-  });
-
-  // Step 3: Complete the upload
-  const complete = await fetch('/api/upload/complete', {
-    method: 'PUT',
-    body: JSON.stringify({ id }),
-    headers,
-  });
-  return complete.json();
-};
-
-export async function uploadFiles(files: FileList) {
-  const headers = await authHeader();
-
-  const results = await Promise.allSettled(
-    Array.from(files).map((file) => uploadSingleFile(file, headers))
-  );
-
-  const errors = results.filter((res) => res.status === 'rejected');
-  const successes = results.filter((res) => res.status === 'fulfilled');
-
-  alert(
-    `Successful uploads: ${successes.length} files. Failed uploads: ${errors.length} files.`
-  );
 }
 
-export async function listObjects(options?: {
+export function login(params: {
+  username: string;
+  password: string;
+}): Promise<{ user: User }> {
+  return apiFetch('/api/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+}
+
+export function register(params: {
+  inviteCode: string;
+  username: string;
+  displayName: string;
+  password: string;
+}): Promise<{ user: User }> {
+  return apiFetch('/api/auth/register', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+}
+
+export function logout(): Promise<{ ok: boolean }> {
+  return apiFetch('/api/auth/logout', { method: 'POST' });
+}
+
+// ── Admin ─────────────────────────────────────────────────────────────────────
+
+export interface GoogleDriveStatus {
+  configured: boolean;
+  connected: boolean;
+  account?: { emailAddress?: string; displayName?: string } | null;
+  storageQuota?: {
+    limit?: string;
+    usage?: string;
+    usageInDrive?: string;
+    usageInDriveTrash?: string;
+  } | null;
+  error?: string;
+}
+
+export function listInvites(): Promise<{ invites: Invite[] }> {
+  return apiFetch('/api/admin/invites');
+}
+
+export function createInvite(params: {
+  maxUses: number;
+  expiresInDays?: number | null;
+}): Promise<{ invite: Invite }> {
+  return apiFetch('/api/admin/invites', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+}
+
+export function deleteInvite(code: string): Promise<{ ok: boolean }> {
+  return apiFetch(`/api/admin/invites/${encodeURIComponent(code)}`, {
+    method: 'DELETE',
+  });
+}
+
+export function getGoogleStatus(): Promise<GoogleDriveStatus> {
+  return apiFetch('/api/admin/google/status');
+}
+
+// ── Media & Direct-to-Drive Upload ────────────────────────────────────────────
+
+export interface UploadProgressEvent {
+  stage: 'processing' | 'uploading' | 'finalizing';
+  percent: number;
+}
+
+function putFileDirectToDrive(
+  uploadUrl: string,
+  file: File,
+  onProgress: (percent: number) => void
+): Promise<{ id: string }> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('PUT', uploadUrl);
+    if (file.type) {
+      xhr.setRequestHeader('Content-Type', file.type);
+    }
+
+    xhr.upload.onprogress = (ev) => {
+      if (ev.lengthComputable && ev.total > 0) {
+        onProgress(Math.min(99, Math.round((ev.loaded / ev.total) * 100)));
+      }
+    };
+
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        try {
+          const data = JSON.parse(xhr.responseText) as { id?: string };
+          if (!data.id) {
+            reject(new Error('Google Drive response missing file ID.'));
+            return;
+          }
+          onProgress(100);
+          resolve({ id: data.id });
+        } catch {
+          reject(new Error('Failed to parse Google Drive upload response.'));
+        }
+      } else {
+        reject(
+          new Error(
+            `Google Drive upload failed (${xhr.status}): ${xhr.responseText.slice(0, 200)}`
+          )
+        );
+      }
+    };
+
+    xhr.onerror = () => {
+      reject(
+        new Error(
+          'Network error uploading directly to Google Drive. Check your connection to googleapis.com.'
+        )
+      );
+    };
+
+    xhr.send(file);
+  });
+}
+
+async function uploadDerivatives(
+  mediaId: string,
+  thumb: Blob | null,
+  preview: Blob | null
+): Promise<void> {
+  if (!thumb && !preview) return;
+  const form = new FormData();
+  if (thumb) {
+    form.append('thumb', thumb, 'thumb.webp');
+  }
+  if (preview) {
+    form.append('preview', preview, 'preview.webp');
+  }
+  await apiFetch(`/api/upload/${encodeURIComponent(mediaId)}/derivatives`, {
+    method: 'PUT',
+    body: form,
+  });
+}
+
+export async function uploadFileWithProgress(
+  file: File,
+  onProgress: (event: UploadProgressEvent) => void
+): Promise<MediaItem> {
+  onProgress({ stage: 'processing', percent: 0 });
+  const processed = await processMediaFile(file);
+
+  const mimeType = file.type || 'application/octet-stream';
+  const init = await apiFetch<{ id: string; uploadUrl: string }>(
+    '/api/upload/init',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: file.name,
+        size: file.size,
+        mimeType,
+        width: processed.width,
+        height: processed.height,
+        durationMs: processed.durationMs,
+        takenAt: processed.takenAt,
+      }),
+    }
+  );
+
+  try {
+    onProgress({ stage: 'uploading', percent: 0 });
+    const [driveResult] = await Promise.all([
+      putFileDirectToDrive(init.uploadUrl, file, (percent) =>
+        onProgress({ stage: 'uploading', percent })
+      ),
+      uploadDerivatives(init.id, processed.thumb, processed.preview),
+    ]);
+
+    onProgress({ stage: 'finalizing', percent: 100 });
+    const completed = await apiFetch<{
+      status: string;
+      id: string;
+      media: MediaItem;
+    }>(`/api/upload/${encodeURIComponent(init.id)}/complete`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ providerFileId: driveResult.id }),
+    });
+
+    return completed.media;
+  } catch (err) {
+    // Best-effort cleanup of pending record & R2 derivatives
+    fetch(`/api/upload/${encodeURIComponent(init.id)}/abort`, {
+      method: 'DELETE',
+      credentials: 'include',
+    }).catch(() => {});
+    throw err;
+  }
+}
+
+export function listMedia(options?: {
   page?: number;
   pageSize?: number;
-  cursor?: string;
-}) {
-  const headers = await authHeader();
-
-  // build query params for paging
+}): Promise<ListMediaResponse> {
   const params = new URLSearchParams();
-  if (options?.page != null) params.append('page', String(options.page));
+  if (options?.page != null) params.set('page', String(options.page));
   if (options?.pageSize != null)
-    params.append('pageSize', String(options.pageSize));
-  if (options?.cursor) params.append('cursor', options.cursor);
-
-  const url = `/api/list${params.toString() ? `?${params.toString()}` : ''}`;
-
-  const res = await fetch(url, { headers });
-  if (!res.ok) throw new Error('List failed');
-  return res.json(); // expected to return { items: [...], nextCursor?: string, total?: number, ... }
+    params.set('pageSize', String(options.pageSize));
+  const qs = params.toString();
+  return apiFetch(`/api/list${qs ? `?${qs}` : ''}`);
 }
 
-export function getObjectUrl(key: string) {
-  return `/api/get?key=${encodeURIComponent(key)}`;
-}
-
-export async function deleteObject(key: string) {
-  const headers = await authHeader();
-  const res = await fetch(`/api/delete?key=${encodeURIComponent(key)}`, {
+export function deleteMedia(id: string): Promise<{ ok: boolean; id: string }> {
+  return apiFetch(`/api/media/${encodeURIComponent(id)}`, {
     method: 'DELETE',
-    headers,
   });
-  if (!res.ok) throw new Error('Delete failed');
-  return res.json();
 }

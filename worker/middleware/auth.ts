@@ -1,24 +1,39 @@
 import { createMiddleware } from 'hono/factory';
-import { getJWKs } from '../utils/jwks';
-import { verifyWithJwks } from 'hono/jwt';
+import { getCookie } from 'hono/cookie';
 import { HTTPException } from 'hono/http-exception';
 import type { User } from '../../types/user';
+import { sha256Hex } from '../utils/crypto';
+import { getUserBySessionHash } from '../services/database';
 
-export const cognitoAuth = createMiddleware<{
+export const SESSION_COOKIE_NAME = 'album_session';
+
+export type AuthEnv = {
   Bindings: Env;
   Variables: {
     user: User;
   };
-}>(async (c, next) => {
-  const token = c.req.header('Authorization')?.split(' ')?.[1];
-  if (!token) throw new HTTPException(401, { message: 'Unauthorized' });
-  const jwks = await getJWKs(
-    `https://cognito-idp.${c.env.COGNITO_REGION}.amazonaws.com/${c.env.COGNITO_USER_POOL_ID}/.well-known/jwks.json`
-  );
-  const payload = await verifyWithJwks(token, { keys: jwks.keys });
-  c.set('user', {
-    username: payload['cognito:username'] as string,
-    email: payload['email'] as string,
-  });
+};
+
+export const sessionAuth = createMiddleware<AuthEnv>(async (c, next) => {
+  const rawToken = getCookie(c, SESSION_COOKIE_NAME);
+  if (!rawToken) {
+    throw new HTTPException(401, { message: 'Unauthorized' });
+  }
+
+  const tokenHash = await sha256Hex(rawToken);
+  const user = await getUserBySessionHash(c.env, tokenHash);
+  if (!user) {
+    throw new HTTPException(401, { message: 'Session expired or invalid' });
+  }
+
+  c.set('user', user);
+  await next();
+});
+
+export const requireAdmin = createMiddleware<AuthEnv>(async (c, next) => {
+  const user = c.get('user');
+  if (!user || user.role !== 'admin') {
+    throw new HTTPException(403, { message: 'Admin access required' });
+  }
   await next();
 });

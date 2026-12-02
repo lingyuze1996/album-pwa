@@ -1,0 +1,13 @@
+# Copy this file to .dev.vars for local Wrangler/Vite development.
+# In production, set these with: npx wrangler secret put <KEY>
+
+# One-time secret required to create the first admin user when the users table is empty.
+BOOTSTRAP_ADMIN_KEY=change-me-local-bootstrap-key
+
+# Google Cloud OAuth 2.0 Web Client credentials (Google Drive API enabled, drive.file scope)
+GOOGLE_CLIENT_ID=your-google-client-id.apps.googleusercontent.com
+GOOGLE_CLIENT_SECRET=your-google-client-secret
+
+# Obtain via Admin Panel -> "Connect Google Drive" (set OAuth consent screen to "In production"
+# so this refresh token does not expire after 7 days).
+GOOGLE_REFRESH_TOKEN=

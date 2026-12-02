@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Privacy Policy — Family Album</title>
+    <style>
+      body {
+        font-family: system-ui, -apple-system, sans-serif;
+        max-width: 720px;
+        margin: 40px auto;
+        padding: 0 20px;
+        line-height: 1.6;
+        color: #1f2937;
+      }
+      h1, h2 {
+        color: #111827;
+      }
+      a {
+        color: #2563eb;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Privacy Policy</h1>
+    <p><strong>Family Album</strong> is a private, invite-only photo and video album operated strictly for personal and family use.</p>
+
+    <h2>Data We Store</h2>
+    <ul>
+      <li><strong>Account information</strong>: Username, display name, salted password hash, and session tokens stored in Cloudflare D1.</li>
+      <li><strong>Media files</strong>: Photos and videos uploaded by invited family members are stored in the album owner's Google Drive account via the least-privilege <code>drive.file</code> scope (the app can only access files it creates).</li>
+      <li><strong>Thumbnails &amp; previews</strong>: Lightweight WebP thumbnails and viewing previews are cached in Cloudflare R2 and served only to authenticated members.</li>
+    </ul>
+
+    <h2>Google API Limited Use</h2>
+    <p>This application uses the Google Drive API solely to store, stream, and remove photos and videos uploaded by authorized family members. Data is never sold, shared with third parties, or used for advertising.</p>
+
+    <h2>Deletion</h2>
+    <p>Members may delete their own uploads (and the administrator may delete any upload) at any time from within the app, which removes cached previews and moves the original file to Google Drive Trash.</p>
+
+    <p><a href="/">Back to Family Album</a></p>
+  </body>
+</html>
