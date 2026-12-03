@@ -1,5 +1,5 @@
 import type { ListMediaResponse, MediaItem } from '../../types/metadata';
-import type { Invite, User } from '../../types/user';
+import type { Invite, User, UserRole } from '../../types/user';
 import { inferMimeType, processMediaFile } from '../utils/mediaProcessor';
 
 export class ApiError extends Error {
@@ -119,6 +119,21 @@ export interface PickedMediaItem {
       height?: number;
     };
   };
+}
+
+export function listUsers(): Promise<{ users: User[] }> {
+  return apiFetch('/api/admin/users');
+}
+
+export function updateUserRole(
+  userId: string,
+  role: UserRole
+): Promise<{ user: User }> {
+  return apiFetch(`/api/admin/users/${encodeURIComponent(userId)}/role`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ role }),
+  });
 }
 
 export function listInvites(): Promise<{ invites: Invite[] }> {

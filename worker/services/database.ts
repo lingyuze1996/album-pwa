@@ -87,6 +87,40 @@ export async function countUsers(env: Env): Promise<number> {
   return res?.count ?? 0;
 }
 
+export async function countAdmins(env: Env): Promise<number> {
+  const res = await env.D1.prepare(
+    "SELECT COUNT(*) AS count FROM users WHERE role = 'admin'"
+  ).first<{ count: number }>();
+  return res?.count ?? 0;
+}
+
+export async function listUsers(env: Env): Promise<User[]> {
+  const res = await env.D1.prepare(
+    'SELECT id, username, display_name, role, created_at FROM users ORDER BY created_at ASC'
+  ).all<Omit<UserRow, 'password_hash' | 'password_salt'>>();
+  return (res.results ?? []).map(toPublicUser);
+}
+
+export async function findUserById(env: Env, id: string): Promise<User | null> {
+  const row = await env.D1.prepare(
+    'SELECT id, username, display_name, role, created_at FROM users WHERE id = ?'
+  )
+    .bind(id)
+    .first<Omit<UserRow, 'password_hash' | 'password_salt'>>();
+  return row ? toPublicUser(row) : null;
+}
+
+export async function updateUserRole(
+  env: Env,
+  userId: string,
+  role: UserRole
+): Promise<boolean> {
+  const res = await env.D1.prepare('UPDATE users SET role = ? WHERE id = ?')
+    .bind(role, userId)
+    .run();
+  return (res.meta?.changes ?? 0) > 0;
+}
+
 export async function findUserByUsername(
   env: Env,
   username: string

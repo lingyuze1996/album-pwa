@@ -5,16 +5,20 @@ import { requireAdmin, type AuthEnv } from '../middleware/auth';
 import {
   attachDerivatives,
   completeMediaUpload,
+  countAdmins,
   createInvite,
   deleteInvite,
   deleteKvState,
   deleteMediaRow,
+  findUserById,
   getKvState,
   getMediaRowById,
   getTimelineItemById,
   insertPendingMedia,
   listInvites,
+  listUsers,
   setKvState,
+  updateUserRole,
 } from '../services/database';
 import {
   buildGoogleAuthUrl,
@@ -41,6 +45,49 @@ const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
 const admin = new Hono<AuthEnv>();
 
 admin.use('*', requireAdmin);
+
+// ── User Role Management ──────────────────────────────────────────────────────
+
+admin.get('/users', async (c) => {
+  const users = await listUsers(c.env);
+  return c.json({ users });
+});
+
+admin.patch('/users/:id/role', async (c) => {
+  const currentUser = c.get('user');
+  const targetId = c.req.param('id');
+  const body = await c.req.json().catch(() => ({}));
+  const role = body.role;
+
+  if (role !== 'admin' && role !== 'member') {
+    throw new HTTPException(400, {
+      message: 'Role must be either "admin" or "member".',
+    });
+  }
+
+  const target = await findUserById(c.env, targetId);
+  if (!target) {
+    throw new HTTPException(404, { message: 'User not found.' });
+  }
+
+  if (target.id === currentUser.id && role !== 'admin') {
+    throw new HTTPException(400, {
+      message: 'You cannot remove your own admin role.',
+    });
+  }
+
+  if (target.role === 'admin' && role === 'member') {
+    const admins = await countAdmins(c.env);
+    if (admins <= 1) {
+      throw new HTTPException(400, {
+        message: 'At least one admin account must remain.',
+      });
+    }
+  }
+
+  await updateUserRole(c.env, targetId, role);
+  return c.json({ user: { ...target, role } });
+});
 
 // ── Invite Management ─────────────────────────────────────────────────────────
 

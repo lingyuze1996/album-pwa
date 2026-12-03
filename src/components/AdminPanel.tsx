@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import type { Invite } from '../../types/user';
+import type { Invite, User, UserRole } from '../../types/user';
 import {
   createInvite,
   createPickerSession,
@@ -10,11 +10,14 @@ import {
   importPickerItem,
   listAllPickerItems,
   listInvites,
+  listUsers,
+  updateUserRole,
   type GoogleDriveStatus,
   type PickerSession,
 } from '../actions/api';
 
 type Props = {
+  currentUserId: string;
   onClose: () => void;
   onImported?: () => void;
 };
@@ -51,7 +54,13 @@ function parsePollIntervalMs(raw?: string): number {
   return Math.min(10_000, Math.max(2000, Math.round(sec * 1000)));
 }
 
-export default function AdminPanel({ onClose, onImported }: Props) {
+export default function AdminPanel({
+  currentUserId,
+  onClose,
+  onImported,
+}: Props) {
+  const [users, setUsers] = useState<User[]>([]);
+  const [updatingUserId, setUpdatingUserId] = useState<string | null>(null);
   const [invites, setInvites] = useState<Invite[]>([]);
   const [driveStatus, setDriveStatus] = useState<GoogleDriveStatus | null>(
     null
@@ -94,10 +103,12 @@ export default function AdminPanel({ onClose, onImported }: Props) {
     setLoading(true);
     setError(null);
     try {
-      const [invRes, statusRes] = await Promise.all([
+      const [usersRes, invRes, statusRes] = await Promise.all([
+        listUsers(),
         listInvites(),
         getGoogleStatus(),
       ]);
+      setUsers(usersRes.users);
       setInvites(invRes.invites);
       setDriveStatus(statusRes);
     } catch (err) {
@@ -240,6 +251,21 @@ export default function AdminPanel({ onClose, onImported }: Props) {
     }
     setPickerSession(null);
     setPickerPhase('idle');
+  };
+
+  const handleRoleChange = async (userId: string, nextRole: UserRole) => {
+    setUpdatingUserId(userId);
+    setError(null);
+    try {
+      const { user: updated } = await updateUserRole(userId, nextRole);
+      setUsers((prev) => prev.map((u) => (u.id === updated.id ? updated : u)));
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Failed to update user role.'
+      );
+    } finally {
+      setUpdatingUserId(null);
+    }
   };
 
   const handleCreateInvite = async (e: React.FormEvent) => {
@@ -473,6 +499,46 @@ export default function AdminPanel({ onClose, onImported }: Props) {
                   </div>
                 )}
             </div>
+          )}
+        </section>
+
+        <section className="admin-section">
+          <h3>Users &amp; Roles</h3>
+          {loading ? (
+            <p className="muted">Loading users...</p>
+          ) : users.length === 0 ? (
+            <p className="muted">No users found.</p>
+          ) : (
+            <ul className="invite-list">
+              {users.map((u) => {
+                const isSelf = u.id === currentUserId;
+                return (
+                  <li key={u.id} className="invite-row">
+                    <div>
+                      <strong>{u.displayName}</strong>{' '}
+                      <span className="muted small">
+                        @{u.username}
+                        {isSelf ? ' (You)' : ''}
+                      </span>
+                    </div>
+                    <div className="invite-actions">
+                      <select
+                        className="role-select"
+                        aria-label={`Role for ${u.username}`}
+                        value={u.role}
+                        disabled={isSelf || updatingUserId === u.id}
+                        onChange={(e) =>
+                          handleRoleChange(u.id, e.target.value as UserRole)
+                        }
+                      >
+                        <option value="member">Member</option>
+                        <option value="admin">Admin</option>
+                      </select>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
           )}
         </section>
 

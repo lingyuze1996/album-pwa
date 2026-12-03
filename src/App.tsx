@@ -365,6 +365,7 @@ function App({ user, onSignOut }: Props) {
 
       {showAdmin && (
         <AdminPanel
+          currentUserId={user.id}
           onClose={() => setShowAdmin(false)}
           onImported={() => {
             setPage(1);

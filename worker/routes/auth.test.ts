@@ -42,7 +42,24 @@ function createInMemoryEnv(): Env {
         },
         async first<T>() {
           if (sql.includes('SELECT COUNT(*) AS count FROM users')) {
+            if (sql.includes("role = 'admin'")) {
+              const count = Array.from(users.values()).filter(
+                (u) => u.role === 'admin'
+              ).length;
+              return { count } as T;
+            }
             return { count: users.size } as T;
+          }
+          if (sql.includes('FROM users WHERE id = ?')) {
+            const u = users.get(String(args[0]));
+            if (!u) return null as T | null;
+            return {
+              id: u.id,
+              username: u.username,
+              display_name: u.display_name,
+              role: u.role,
+              created_at: u.created_at,
+            } as T;
           }
           if (sql.includes('FROM users WHERE username = ?')) {
             const target = String(args[0]).toLowerCase();
@@ -72,12 +89,31 @@ function createInMemoryEnv(): Env {
           return null as T | null;
         },
         async all<T>() {
+          if (sql.includes('FROM users ORDER BY')) {
+            return {
+              results: Array.from(users.values()).map((u) => ({
+                id: u.id,
+                username: u.username,
+                display_name: u.display_name,
+                role: u.role,
+                created_at: u.created_at,
+              })) as T[],
+            };
+          }
           if (sql.includes('FROM invites')) {
             return { results: Array.from(invites.values()) as T[] };
           }
           return { results: [] as T[] };
         },
         async run() {
+          if (sql.includes('UPDATE users SET role = ? WHERE id = ?')) {
+            const role = args[0] as 'admin' | 'member';
+            const id = String(args[1]);
+            const u = users.get(id);
+            if (!u) return { success: true, meta: { changes: 0 } };
+            u.role = role;
+            return { success: true, meta: { changes: 1 } };
+          }
           if (sql.includes('INSERT INTO users')) {
             const u: StoredUser = {
               id: String(args[0]),
@@ -289,6 +325,70 @@ describe('auth & admin routes', () => {
       env
     );
     expect(memberAdmin.status).toBe(403);
+
+    // Admin lists users and promotes Alice to admin
+    const usersRes = await app.request(
+      '/api/admin/users',
+      { headers: { Cookie: adminCookie } },
+      env
+    );
+    expect(usersRes.status).toBe(200);
+    const { users: allUsers } = (await usersRes.json()) as {
+      users: Array<{ id: string; username: string; role: string }>;
+    };
+    const rogerUser = allUsers.find((u) => u.username === 'roger')!;
+    const aliceUser = allUsers.find((u) => u.username === 'alice')!;
+    expect(allUsers).toHaveLength(2);
+
+    // Self-demotion is rejected
+    const selfDemote = await app.request(
+      `/api/admin/users/${rogerUser.id}/role`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+        body: JSON.stringify({ role: 'member' }),
+      },
+      env
+    );
+    expect(selfDemote.status).toBe(400);
+
+    // Promote Alice to admin -> Alice immediately gains admin access
+    const promoteRes = await app.request(
+      `/api/admin/users/${aliceUser.id}/role`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+        body: JSON.stringify({ role: 'admin' }),
+      },
+      env
+    );
+    expect(promoteRes.status).toBe(200);
+
+    const aliceAsAdmin = await app.request(
+      '/api/admin/users',
+      { headers: { Cookie: memberCookie } },
+      env
+    );
+    expect(aliceAsAdmin.status).toBe(200);
+
+    // Demote Alice back to member -> admin access revoked immediately
+    const demoteRes = await app.request(
+      `/api/admin/users/${aliceUser.id}/role`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+        body: JSON.stringify({ role: 'member' }),
+      },
+      env
+    );
+    expect(demoteRes.status).toBe(200);
+
+    const aliceAfterDemote = await app.request(
+      '/api/admin/users',
+      { headers: { Cookie: memberCookie } },
+      env
+    );
+    expect(aliceAfterDemote.status).toBe(403);
 
     // Logout invalidates session
     await app.request(
