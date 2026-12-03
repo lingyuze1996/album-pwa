@@ -569,3 +569,21 @@
   display: flex;
   gap: 0.4rem;
 }
+
+.picker-box {
+  padding: 0.85rem 1rem;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.picker-errors {
+  margin: 0.5rem 0 0;
+  padding-left: 1.1rem;
+  color: var(--danger);
+  max-height: 140px;
+  overflow-y: auto;
+}

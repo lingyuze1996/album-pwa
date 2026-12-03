@@ -363,7 +363,15 @@ function App({ user, onSignOut }: Props) {
         />
       )}
 
-      {showAdmin && <AdminPanel onClose={() => setShowAdmin(false)} />}
+      {showAdmin && (
+        <AdminPanel
+          onClose={() => setShowAdmin(false)}
+          onImported={() => {
+            setPage(1);
+            refresh(1, pageSize);
+          }}
+        />
+      )}
     </div>
   );
 }

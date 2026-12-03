@@ -191,4 +191,73 @@ describe('googleDriveProvider', () => {
     expect(delOpts?.method).toBe('PATCH');
     expect(JSON.parse(String(delOpts?.body))).toEqual({ trashed: true });
   });
+
+  it('streams upstream Response into Google Drive via uploadFromResponse', async () => {
+    const env = createKvMockEnv();
+
+    fetchMock
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ access_token: 'tok-123', expires_in: 3600 }),
+          { status: 200 }
+        )
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ files: [{ id: 'root-id' }] }), {
+          status: 200,
+        })
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ files: [{ id: 'month-id' }] }), {
+          status: 200,
+        })
+      )
+      .mockResolvedValueOnce(
+        new Response(null, {
+          status: 200,
+          headers: {
+            Location:
+              'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&upload_id=srv1',
+          },
+        })
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            id: 'uploaded-drive-id',
+            size: '5',
+            mimeType: 'image/jpeg',
+          }),
+          { status: 200 }
+        )
+      );
+
+    const upstream = new Response(new Uint8Array([1, 2, 3, 4, 5]), {
+      status: 200,
+      headers: { 'Content-Length': '5', 'Content-Type': 'image/jpeg' },
+    });
+
+    const verified = await googleDriveProvider.uploadFromResponse(
+      env,
+      {
+        filename: 'picked.jpg',
+        mimeType: 'image/jpeg',
+        takenAt: Date.UTC(2026, 11, 3),
+        mediaId: 'm-99',
+      },
+      upstream
+    );
+
+    expect(verified).toEqual({
+      providerFileId: 'uploaded-drive-id',
+      size: 5,
+      mimeType: 'image/jpeg',
+    });
+    const [putUrl, putOpts] = fetchMock.mock.calls[4];
+    expect(String(putUrl)).toContain('upload_id=srv1');
+    expect(putOpts?.method).toBe('PUT');
+    expect((putOpts?.headers as Record<string, string>)['Content-Length']).toBe(
+      '5'
+    );
+  });
 });

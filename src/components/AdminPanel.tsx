@@ -1,16 +1,35 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { Invite } from '../../types/user';
 import {
   createInvite,
+  createPickerSession,
   deleteInvite,
+  deletePickerSession,
   getGoogleStatus,
+  getPickerSession,
+  importPickerItem,
+  listAllPickerItems,
   listInvites,
   type GoogleDriveStatus,
+  type PickerSession,
 } from '../actions/api';
 
 type Props = {
   onClose: () => void;
+  onImported?: () => void;
 };
+
+type PickerPhase = 'idle' | 'starting' | 'picking' | 'importing' | 'done';
+
+interface ImportProgress {
+  total: number;
+  processed: number;
+  imported: number;
+  skipped: number;
+  failed: number;
+  currentName: string;
+  errors: string[];
+}
 
 function formatQuotaBytes(raw?: string): string {
   const bytes = Number(raw);
@@ -25,7 +44,14 @@ function formatQuotaBytes(raw?: string): string {
   return `${val.toFixed(val >= 10 ? 1 : 2)} ${units[i]}`;
 }
 
-export default function AdminPanel({ onClose }: Props) {
+function parsePollIntervalMs(raw?: string): number {
+  if (!raw) return 3000;
+  const sec = parseFloat(raw.replace(/s$/i, ''));
+  if (!Number.isFinite(sec) || sec <= 0) return 3000;
+  return Math.min(10_000, Math.max(2000, Math.round(sec * 1000)));
+}
+
+export default function AdminPanel({ onClose, onImported }: Props) {
   const [invites, setInvites] = useState<Invite[]>([]);
   const [driveStatus, setDriveStatus] = useState<GoogleDriveStatus | null>(
     null
@@ -36,6 +62,33 @@ export default function AdminPanel({ onClose }: Props) {
   const [creating, setCreating] = useState(false);
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  // Google Photos Picker state
+  const [pickerPhase, setPickerPhase] = useState<PickerPhase>('idle');
+  const [pickerSession, setPickerSession] = useState<PickerSession | null>(
+    null
+  );
+  const [pickerError, setPickerError] = useState<string | null>(null);
+  const [importProgress, setImportProgress] = useState<ImportProgress | null>(
+    null
+  );
+
+  const pollTimerRef = useRef<number | null>(null);
+  const cancelledRef = useRef(false);
+
+  const clearPollTimer = () => {
+    if (pollTimerRef.current !== null) {
+      window.clearTimeout(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      cancelledRef.current = true;
+      clearPollTimer();
+    };
+  }, []);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -48,7 +101,9 @@ export default function AdminPanel({ onClose }: Props) {
       setInvites(invRes.invites);
       setDriveStatus(statusRes);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load admin data.');
+      setError(
+        err instanceof Error ? err.message : 'Failed to load admin data.'
+      );
     } finally {
       setLoading(false);
     }
@@ -57,6 +112,135 @@ export default function AdminPanel({ onClose }: Props) {
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  const runPickerImport = useCallback(
+    async (sessionId: string) => {
+      setPickerPhase('importing');
+      setPickerError(null);
+
+      try {
+        const pickedItems = await listAllPickerItems(sessionId);
+        const progress: ImportProgress = {
+          total: pickedItems.length,
+          processed: 0,
+          imported: 0,
+          skipped: 0,
+          failed: 0,
+          currentName: '',
+          errors: [],
+        };
+        setImportProgress({ ...progress });
+
+        for (const item of pickedItems) {
+          if (cancelledRef.current) break;
+          progress.currentName = item.mediaFile.filename;
+          setImportProgress({ ...progress });
+
+          try {
+            const res = await importPickerItem(sessionId, item);
+            if (res.status === 'skipped') {
+              progress.skipped += 1;
+            } else {
+              progress.imported += 1;
+            }
+          } catch (err) {
+            progress.failed += 1;
+            const msg = err instanceof Error ? err.message : 'Import failed';
+            progress.errors.push(`${item.mediaFile.filename}: ${msg}`);
+          }
+
+          progress.processed += 1;
+          setImportProgress({ ...progress, errors: [...progress.errors] });
+        }
+
+        await deletePickerSession(sessionId).catch(() => {});
+        setPickerSession(null);
+        setPickerPhase('done');
+
+        if (progress.imported > 0) {
+          onImported?.();
+          loadData();
+        }
+      } catch (err) {
+        setPickerError(
+          err instanceof Error ? err.message : 'Failed to import picked items.'
+        );
+        setPickerPhase('idle');
+      }
+    },
+    [loadData, onImported]
+  );
+
+  const schedulePoll = useCallback(
+    (sessionId: string, intervalMs: number) => {
+      clearPollTimer();
+      pollTimerRef.current = window.setTimeout(async () => {
+        if (cancelledRef.current) return;
+        try {
+          const { session } = await getPickerSession(sessionId);
+          if (cancelledRef.current) return;
+
+          if (session.mediaItemsSet) {
+            clearPollTimer();
+            await runPickerImport(sessionId);
+            return;
+          }
+
+          const nextInterval = parsePollIntervalMs(
+            session.pollingConfig?.pollInterval
+          );
+          schedulePoll(sessionId, nextInterval);
+        } catch (err) {
+          if (cancelledRef.current) return;
+          setPickerError(
+            err instanceof Error
+              ? err.message
+              : 'Failed while polling Google Photos Picker session.'
+          );
+          setPickerPhase('idle');
+        }
+      }, intervalMs);
+    },
+    [runPickerImport]
+  );
+
+  const handleStartPicker = async () => {
+    cancelledRef.current = false;
+    setPickerError(null);
+    setImportProgress(null);
+    setPickerPhase('starting');
+
+    try {
+      const { session } = await createPickerSession();
+      setPickerSession(session);
+      setPickerPhase('picking');
+
+      const autoCloseUri = `${session.pickerUri}/autoclose`;
+      window.open(autoCloseUri, '_blank', 'noopener');
+
+      const intervalMs = parsePollIntervalMs(
+        session.pollingConfig?.pollInterval
+      );
+      schedulePoll(session.id, intervalMs);
+    } catch (err) {
+      setPickerError(
+        err instanceof Error
+          ? err.message
+          : 'Failed to start Google Photos Picker.'
+      );
+      setPickerPhase('idle');
+    }
+  };
+
+  const handleCancelPicker = async () => {
+    cancelledRef.current = true;
+    clearPollTimer();
+    if (pickerSession) {
+      await deletePickerSession(pickerSession.id).catch(() => {});
+    }
+    setPickerSession(null);
+    setPickerPhase('idle');
+  };
 
   const handleCreateInvite = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -102,7 +286,14 @@ export default function AdminPanel({ onClose }: Props) {
   const quotaLimit = Number(driveStatus?.storageQuota?.limit ?? 0);
   const quotaUsage = Number(driveStatus?.storageQuota?.usage ?? 0);
   const quotaPct =
-    quotaLimit > 0 ? Math.min(100, Math.round((quotaUsage / quotaLimit) * 100)) : 0;
+    quotaLimit > 0
+      ? Math.min(100, Math.round((quotaUsage / quotaLimit) * 100))
+      : 0;
+
+  const importPct =
+    importProgress && importProgress.total > 0
+      ? Math.round((importProgress.processed / importProgress.total) * 100)
+      : 0;
 
   return (
     <div
@@ -153,15 +344,134 @@ export default function AdminPanel({ onClose }: Props) {
             </div>
           ) : (
             <div className="drive-status warn">
-              <p>{driveStatus?.error || 'Google Drive is not connected yet.'}</p>
+              <p>
+                {driveStatus?.error || 'Google Drive is not connected yet.'}
+              </p>
               {driveStatus?.configured && (
                 <a
                   className="btn-primary inline-btn"
                   href="/api/admin/google/connect"
                 >
-                  Connect Google Drive
+                  Connect Google Account
                 </a>
               )}
+            </div>
+          )}
+        </section>
+
+        <section className="admin-section">
+          <h3>Import from Google Photos</h3>
+          {loading ? (
+            <p className="muted">Checking Photos Picker permission...</p>
+          ) : !driveStatus?.connected ? (
+            <p className="muted small">
+              Connect your Google account above before importing from Google
+              Photos.
+            </p>
+          ) : !driveStatus.pickerEnabled ? (
+            <div className="drive-status warn">
+              <p className="small" style={{ marginTop: 0 }}>
+                Your current <code>GOOGLE_REFRESH_TOKEN</code> only has Drive
+                access. Enable <strong>Google Photos Picker API</strong> in
+                Google Cloud Console, then reconnect once to grant{' '}
+                <code>photospicker.mediaitems.readonly</code> and update{' '}
+                <code>GOOGLE_REFRESH_TOKEN</code>.
+              </p>
+              <a
+                className="btn-primary inline-btn"
+                href="/api/admin/google/connect"
+              >
+                Reconnect Google (Enable Photos Picker)
+              </a>
+            </div>
+          ) : (
+            <div className="picker-box">
+              {pickerError && <div className="error-banner">{pickerError}</div>}
+
+              {pickerPhase === 'idle' && (
+                <>
+                  <p className="muted small" style={{ marginTop: 0 }}>
+                    Select existing photos or videos from your Google Photos
+                    library. Selected items are copied into Google Drive and
+                    cached in R2 for all family members.
+                  </p>
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    onClick={handleStartPicker}
+                  >
+                    Pick &amp; Import from Google Photos
+                  </button>
+                </>
+              )}
+
+              {pickerPhase === 'starting' && (
+                <p className="muted small">Creating Google Photos session...</p>
+              )}
+
+              {pickerPhase === 'picking' && pickerSession && (
+                <div className="picker-waiting">
+                  <p className="small" style={{ marginTop: 0 }}>
+                    Waiting for you to select photos and click{' '}
+                    <strong>Done</strong> in Google Photos...
+                  </p>
+                  <div className="invite-actions">
+                    <a
+                      className="btn-primary"
+                      href={`${pickerSession.pickerUri}/autoclose`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      Open Google Photos Picker
+                    </a>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      onClick={handleCancelPicker}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {(pickerPhase === 'importing' || pickerPhase === 'done') &&
+                importProgress && (
+                  <div className="picker-progress">
+                    <div className="queue-row">
+                      <span className="small">
+                        {pickerPhase === 'importing'
+                          ? `Importing ${importProgress.processed + 1} of ${importProgress.total}: ${importProgress.currentName}`
+                          : `Finished — ${importProgress.imported} imported, ${importProgress.skipped} skipped, ${importProgress.failed} failed`}
+                      </span>
+                      <span className="small muted">{importPct}%</span>
+                    </div>
+                    <div className="progress-track">
+                      <div
+                        className="progress-fill"
+                        style={{ width: `${importPct}%` }}
+                      />
+                    </div>
+                    {importProgress.errors.length > 0 && (
+                      <ul className="picker-errors">
+                        {importProgress.errors.map((msg, i) => (
+                          <li key={i} className="small">
+                            {msg}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    {pickerPhase === 'done' && (
+                      <button
+                        type="button"
+                        className="btn-secondary inline-btn"
+                        onClick={handleStartPicker}
+                      >
+                        Import More Photos
+                      </button>
+                    )}
+                  </div>
+                )}
             </div>
           )}
         </section>
@@ -176,7 +486,9 @@ export default function AdminPanel({ onClose }: Props) {
                 min={1}
                 max={100}
                 value={maxUses}
-                onChange={(e) => setMaxUses(Math.max(1, Number(e.target.value) || 1))}
+                onChange={(e) =>
+                  setMaxUses(Math.max(1, Number(e.target.value) || 1))
+                }
               />
             </label>
             <label>

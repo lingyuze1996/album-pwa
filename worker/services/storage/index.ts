@@ -13,4 +13,9 @@ export function getStorageProvider(
   }
 }
 
-export type { StorageProvider, UploadInitParams, VerifiedFile } from './types';
+export type {
+  ServerUploadParams,
+  StorageProvider,
+  UploadInitParams,
+  VerifiedFile,
+} from './types';

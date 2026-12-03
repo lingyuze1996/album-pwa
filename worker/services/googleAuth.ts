@@ -1,8 +1,13 @@
 import { getKvState, setKvState } from './database';
 
 export const DRIVE_FILE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
+export const PHOTOS_PICKER_SCOPE =
+  'https://www.googleapis.com/auth/photospicker.mediaitems.readonly';
+export const GOOGLE_OAUTH_SCOPES = `${DRIVE_FILE_SCOPE} ${PHOTOS_PICKER_SCOPE}`;
+
 const GOOGLE_TOKEN_ENDPOINT = 'https://oauth2.googleapis.com/token';
 const GOOGLE_AUTH_ENDPOINT = 'https://accounts.google.com/o/oauth2/v2/auth';
+const GOOGLE_TOKENINFO_ENDPOINT = 'https://oauth2.googleapis.com/tokeninfo';
 const ACCESS_TOKEN_KV_KEY = 'google_access_token';
 const SAFETY_MARGIN_MS = 5 * 60 * 1000;
 
@@ -31,7 +36,7 @@ export function buildGoogleAuthUrl(
     client_id: env.GOOGLE_CLIENT_ID ?? '',
     redirect_uri: redirectUri,
     response_type: 'code',
-    scope: DRIVE_FILE_SCOPE,
+    scope: GOOGLE_OAUTH_SCOPES,
     access_type: 'offline',
     prompt: 'consent',
     state,
@@ -43,7 +48,12 @@ export async function exchangeAuthCodeForTokens(
   env: Env,
   code: string,
   redirectUri: string
-): Promise<{ accessToken: string; refreshToken?: string; expiresIn: number }> {
+): Promise<{
+  accessToken: string;
+  refreshToken?: string;
+  expiresIn: number;
+  scope?: string;
+}> {
   const body = new URLSearchParams({
     code,
     client_id: env.GOOGLE_CLIENT_ID ?? '',
@@ -69,13 +79,28 @@ export async function exchangeAuthCodeForTokens(
     access_token: string;
     refresh_token?: string;
     expires_in: number;
+    scope?: string;
   };
 
   return {
     accessToken: data.access_token,
     refreshToken: data.refresh_token,
     expiresIn: data.expires_in,
+    scope: data.scope,
   };
+}
+
+export async function getTokenScopes(accessToken: string): Promise<string[]> {
+  try {
+    const res = await fetch(
+      `${GOOGLE_TOKENINFO_ENDPOINT}?access_token=${encodeURIComponent(accessToken)}`
+    );
+    if (!res.ok) return [];
+    const data = (await res.json()) as { scope?: string };
+    return data.scope ? data.scope.split(/\s+/).filter(Boolean) : [];
+  } catch {
+    return [];
+  }
 }
 
 export async function getGoogleAccessToken(env: Env): Promise<string> {
@@ -125,7 +150,8 @@ export async function getGoogleAccessToken(env: Env): Promise<string> {
     expires_in: number;
   };
 
-  const expiresAt = now + Math.max(60_000, data.expires_in * 1000 - SAFETY_MARGIN_MS);
+  const expiresAt =
+    now + Math.max(60_000, data.expires_in * 1000 - SAFETY_MARGIN_MS);
   memoryCache = { token: data.access_token, expiresAt };
   await setKvState(env, ACCESS_TOKEN_KV_KEY, data.access_token, expiresAt);
 

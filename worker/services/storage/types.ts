@@ -15,12 +15,24 @@ export interface VerifiedFile {
   mimeType?: string;
 }
 
+export interface ServerUploadParams {
+  filename: string;
+  mimeType: string;
+  takenAt: number;
+  mediaId: string;
+}
+
 export interface StorageProvider {
   readonly name: StorageProviderName;
   initDirectUpload(
     env: Env,
     params: UploadInitParams
   ): Promise<{ uploadUrl: string }>;
+  uploadFromResponse(
+    env: Env,
+    params: ServerUploadParams,
+    upstream: Response
+  ): Promise<VerifiedFile>;
   verifyUploadedFile(
     env: Env,
     providerFileId: string

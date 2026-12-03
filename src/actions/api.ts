@@ -84,6 +84,7 @@ export function logout(): Promise<{ ok: boolean }> {
 export interface GoogleDriveStatus {
   configured: boolean;
   connected: boolean;
+  pickerEnabled: boolean;
   account?: { emailAddress?: string; displayName?: string } | null;
   storageQuota?: {
     limit?: string;
@@ -92,6 +93,32 @@ export interface GoogleDriveStatus {
     usageInDriveTrash?: string;
   } | null;
   error?: string;
+}
+
+export interface PickerSession {
+  id: string;
+  pickerUri: string;
+  pollingConfig?: {
+    pollInterval?: string;
+    timeoutIn?: string;
+  };
+  expireTime?: string;
+  mediaItemsSet?: boolean;
+}
+
+export interface PickedMediaItem {
+  id: string;
+  createTime?: string;
+  type: 'PHOTO' | 'VIDEO' | 'TYPE_UNSPECIFIED';
+  mediaFile: {
+    baseUrl: string;
+    mimeType: string;
+    filename: string;
+    mediaFileMetadata?: {
+      width?: number;
+      height?: number;
+    };
+  };
 }
 
 export function listInvites(): Promise<{ invites: Invite[] }> {
@@ -117,6 +144,68 @@ export function deleteInvite(code: string): Promise<{ ok: boolean }> {
 
 export function getGoogleStatus(): Promise<GoogleDriveStatus> {
   return apiFetch('/api/admin/google/status');
+}
+
+export function createPickerSession(): Promise<{ session: PickerSession }> {
+  return apiFetch('/api/admin/picker/sessions', { method: 'POST' });
+}
+
+export function getPickerSession(
+  sessionId: string
+): Promise<{ session: PickerSession }> {
+  return apiFetch(
+    `/api/admin/picker/sessions/${encodeURIComponent(sessionId)}`
+  );
+}
+
+export async function listAllPickerItems(
+  sessionId: string
+): Promise<PickedMediaItem[]> {
+  const all: PickedMediaItem[] = [];
+  let pageToken: string | undefined;
+
+  do {
+    const params = new URLSearchParams();
+    if (pageToken) params.set('pageToken', pageToken);
+    const qs = params.toString();
+    const res = await apiFetch<{
+      mediaItems: PickedMediaItem[];
+      nextPageToken?: string;
+    }>(
+      `/api/admin/picker/sessions/${encodeURIComponent(sessionId)}/items${qs ? `?${qs}` : ''}`
+    );
+    all.push(...res.mediaItems);
+    pageToken = res.nextPageToken;
+  } while (pageToken);
+
+  return all;
+}
+
+export function importPickerItem(
+  sessionId: string,
+  item: PickedMediaItem
+): Promise<{
+  status: 'imported' | 'skipped';
+  reason?: string;
+  media: MediaItem | null;
+}> {
+  return apiFetch(
+    `/api/admin/picker/sessions/${encodeURIComponent(sessionId)}/import-item`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ item }),
+    }
+  );
+}
+
+export function deletePickerSession(
+  sessionId: string
+): Promise<{ ok: boolean }> {
+  return apiFetch(
+    `/api/admin/picker/sessions/${encodeURIComponent(sessionId)}`,
+    { method: 'DELETE' }
+  );
 }
 
 // ── Media & Direct-to-Drive Upload ────────────────────────────────────────────

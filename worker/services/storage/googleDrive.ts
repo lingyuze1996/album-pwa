@@ -1,6 +1,11 @@
 import { getKvState, setKvState } from '../database';
 import { getGoogleAccessToken } from '../googleAuth';
-import type { StorageProvider, UploadInitParams, VerifiedFile } from './types';
+import type {
+  ServerUploadParams,
+  StorageProvider,
+  UploadInitParams,
+  VerifiedFile,
+} from './types';
 
 const DRIVE_API_BASE = 'https://www.googleapis.com/drive/v3';
 const DRIVE_UPLOAD_BASE = 'https://www.googleapis.com/upload/drive/v3';
@@ -149,6 +154,73 @@ export const googleDriveProvider: StorageProvider = {
     }
 
     return { uploadUrl };
+  },
+
+  async uploadFromResponse(
+    env: Env,
+    params: ServerUploadParams,
+    upstream: Response
+  ): Promise<VerifiedFile> {
+    const contentLengthHeader = upstream.headers.get('Content-Length');
+    const parsedLength = contentLengthHeader ? Number(contentLengthHeader) : NaN;
+
+    let bodyToSend: ReadableStream<Uint8Array> | ArrayBuffer;
+    let totalBytes: number;
+
+    if (
+      Number.isFinite(parsedLength) &&
+      parsedLength > 0 &&
+      upstream.body !== null
+    ) {
+      bodyToSend = upstream.body;
+      totalBytes = parsedLength;
+    } else {
+      const buf = await upstream.arrayBuffer();
+      if (buf.byteLength === 0) {
+        throw new Error('Upstream media response was empty.');
+      }
+      bodyToSend = buf;
+      totalBytes = buf.byteLength;
+    }
+
+    const { uploadUrl } = await this.initDirectUpload(env, {
+      filename: params.filename,
+      mimeType: params.mimeType,
+      totalBytes,
+      takenAt: params.takenAt,
+      mediaId: params.mediaId,
+    });
+
+    const putRes = await fetch(uploadUrl, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': params.mimeType,
+        'Content-Length': String(totalBytes),
+      },
+      body: bodyToSend,
+    });
+
+    if (!putRes.ok) {
+      const detail = await putRes.text();
+      throw new Error(
+        `Failed to stream file into Google Drive (${putRes.status}): ${detail}`
+      );
+    }
+
+    const data = (await putRes.json()) as {
+      id?: string;
+      size?: string;
+      mimeType?: string;
+    };
+    if (!data.id) {
+      throw new Error('Google Drive upload response missing file id.');
+    }
+
+    return {
+      providerFileId: data.id,
+      size: Number(data.size) || totalBytes,
+      mimeType: data.mimeType || params.mimeType,
+    };
   },
 
   async verifyUploadedFile(
