@@ -240,6 +240,10 @@ export default function LoginWrapper({ children }: Props) {
           <a href="/privacy.html" className="btn-link">
             Privacy Policy
           </a>
+          {' · '}
+          <a href="/terms.html" className="btn-link">
+            Terms of Service
+          </a>
         </p>
       </div>
     </div>
