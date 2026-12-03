@@ -1,3 +1,4 @@
+import QRCode from 'qrcode';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { Invite, User, UserRole } from '../../types/user';
 import {
@@ -54,6 +55,13 @@ function parsePollIntervalMs(raw?: string): number {
   return Math.min(10_000, Math.max(2000, Math.round(sec * 1000)));
 }
 
+function isMobileDevice(): boolean {
+  return (
+    typeof navigator !== 'undefined' &&
+    /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
+  );
+}
+
 export default function AdminPanel({
   currentUserId,
   onClose,
@@ -77,10 +85,13 @@ export default function AdminPanel({
   const [pickerSession, setPickerSession] = useState<PickerSession | null>(
     null
   );
+  const [pickerQrDataUrl, setPickerQrDataUrl] = useState<string | null>(null);
   const [pickerError, setPickerError] = useState<string | null>(null);
   const [importProgress, setImportProgress] = useState<ImportProgress | null>(
     null
   );
+
+  const isMobile = isMobileDevice();
 
   const pollTimerRef = useRef<number | null>(null);
   const cancelledRef = useRef(false);
@@ -219,6 +230,7 @@ export default function AdminPanel({
     cancelledRef.current = false;
     setPickerError(null);
     setImportProgress(null);
+    setPickerQrDataUrl(null);
     setPickerPhase('starting');
 
     try {
@@ -226,8 +238,18 @@ export default function AdminPanel({
       setPickerSession(session);
       setPickerPhase('picking');
 
-      const autoCloseUri = `${session.pickerUri}/autoclose`;
-      window.open(autoCloseUri, '_blank', 'noopener');
+      // Generate QR code of plain pickerUri (without /autoclose) for scanning on a phone
+      QRCode.toDataURL(session.pickerUri, { width: 180, margin: 2 })
+        .then((url) => {
+          if (!cancelledRef.current) setPickerQrDataUrl(url);
+        })
+        .catch(() => {});
+
+      // On desktop, auto-open browser tab with /autoclose; on mobile, let the user tap
+      // the plain pickerUri link directly so iOS/Android opens the native Google Photos app.
+      if (!isMobile) {
+        window.open(`${session.pickerUri}/autoclose`, '_blank', 'noopener');
+      }
 
       const intervalMs = parsePollIntervalMs(
         session.pollingConfig?.pollInterval
@@ -250,6 +272,7 @@ export default function AdminPanel({
       await deletePickerSession(pickerSession.id).catch(() => {});
     }
     setPickerSession(null);
+    setPickerQrDataUrl(null);
     setPickerPhase('idle');
   };
 
@@ -438,17 +461,24 @@ export default function AdminPanel({
               {pickerPhase === 'picking' && pickerSession && (
                 <div className="picker-waiting">
                   <p className="small" style={{ marginTop: 0 }}>
-                    Waiting for you to select photos and click{' '}
-                    <strong>Done</strong> in Google Photos...
+                    {isMobile
+                      ? 'Tap below to open the Google Photos app, choose your photos, and tap Done.'
+                      : 'Select your photos in Google Photos and click Done — or scan the QR code below to pick from your phone.'}
                   </p>
                   <div className="invite-actions">
                     <a
                       className="btn-primary"
-                      href={`${pickerSession.pickerUri}/autoclose`}
+                      href={
+                        isMobile
+                          ? pickerSession.pickerUri
+                          : `${pickerSession.pickerUri}/autoclose`
+                      }
                       target="_blank"
                       rel="noopener noreferrer"
                     >
-                      Open Google Photos Picker
+                      {isMobile
+                        ? 'Open Google Photos App'
+                        : 'Open Google Photos Picker'}
                     </a>
                     <button
                       type="button"
@@ -458,6 +488,20 @@ export default function AdminPanel({
                       Cancel
                     </button>
                   </div>
+                  {!isMobile && pickerQrDataUrl && (
+                    <div className="picker-qr">
+                      <img
+                        src={pickerQrDataUrl}
+                        alt="QR code to open Google Photos Picker on mobile"
+                        width={180}
+                        height={180}
+                      />
+                      <span className="muted small">
+                        Scan with your phone camera to open the Google Photos
+                        app
+                      </span>
+                    </div>
+                  )}
                 </div>
               )}
 
