@@ -85,6 +85,8 @@ export interface GoogleDriveStatus {
   configured: boolean;
   connected: boolean;
   pickerEnabled: boolean;
+  ownerPickerEnabled: boolean;
+  userPickerConnected: boolean;
   account?: { emailAddress?: string; displayName?: string } | null;
   storageQuota?: {
     limit?: string;
@@ -161,8 +163,18 @@ export function getGoogleStatus(): Promise<GoogleDriveStatus> {
   return apiFetch('/api/admin/google/status');
 }
 
-export function createPickerSession(): Promise<{ session: PickerSession }> {
-  return apiFetch('/api/admin/picker/sessions', { method: 'POST' });
+export function createPickerSession(
+  source?: 'user' | 'owner'
+): Promise<{ session: PickerSession; source: 'user' | 'owner' }> {
+  return apiFetch('/api/admin/picker/sessions', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(source ? { source } : {}),
+  });
+}
+
+export function disconnectUserPicker(): Promise<{ ok: boolean }> {
+  return apiFetch('/api/admin/picker/disconnect', { method: 'POST' });
 }
 
 export function getPickerSession(

@@ -43,8 +43,22 @@ function App({ user, onSignOut }: Props) {
   const [listError, setListError] = useState<string | null>(null);
   const [queue, setQueue] = useState<UploadQueueItem[]>([]);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
-  const [showAdmin, setShowAdmin] = useState(false);
+  const [showAdmin, setShowAdmin] = useState(() => {
+    if (user.role !== 'admin') return false;
+    const params = new URLSearchParams(window.location.search);
+    return params.get('openAdmin') === 'picker';
+  });
   const [isDragging, setIsDragging] = useState(false);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.has('openAdmin')) {
+      params.delete('openAdmin');
+      const qs = params.toString();
+      const cleanUrl = `${window.location.pathname}${qs ? `?${qs}` : ''}${window.location.hash}`;
+      window.history.replaceState({}, '', cleanUrl);
+    }
+  }, []);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 

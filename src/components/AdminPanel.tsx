@@ -1,4 +1,3 @@
-import QRCode from 'qrcode';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { Invite, User, UserRole } from '../../types/user';
 import {
@@ -6,6 +5,7 @@ import {
   createPickerSession,
   deleteInvite,
   deletePickerSession,
+  disconnectUserPicker,
   getGoogleStatus,
   getPickerSession,
   importPickerItem,
@@ -55,13 +55,6 @@ function parsePollIntervalMs(raw?: string): number {
   return Math.min(10_000, Math.max(2000, Math.round(sec * 1000)));
 }
 
-function isMobileDevice(): boolean {
-  return (
-    typeof navigator !== 'undefined' &&
-    /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
-  );
-}
-
 export default function AdminPanel({
   currentUserId,
   onClose,
@@ -85,13 +78,10 @@ export default function AdminPanel({
   const [pickerSession, setPickerSession] = useState<PickerSession | null>(
     null
   );
-  const [pickerQrDataUrl, setPickerQrDataUrl] = useState<string | null>(null);
   const [pickerError, setPickerError] = useState<string | null>(null);
   const [importProgress, setImportProgress] = useState<ImportProgress | null>(
     null
   );
-
-  const isMobile = isMobileDevice();
 
   const pollTimerRef = useRef<number | null>(null);
   const cancelledRef = useRef(false);
@@ -226,30 +216,18 @@ export default function AdminPanel({
     [runPickerImport]
   );
 
-  const handleStartPicker = async () => {
+  const handleStartPicker = async (source?: 'user' | 'owner') => {
     cancelledRef.current = false;
     setPickerError(null);
     setImportProgress(null);
-    setPickerQrDataUrl(null);
     setPickerPhase('starting');
 
     try {
-      const { session } = await createPickerSession();
+      const { session } = await createPickerSession(source);
       setPickerSession(session);
       setPickerPhase('picking');
 
-      // Generate QR code of plain pickerUri (without /autoclose) for scanning on a phone
-      QRCode.toDataURL(session.pickerUri, { width: 180, margin: 2 })
-        .then((url) => {
-          if (!cancelledRef.current) setPickerQrDataUrl(url);
-        })
-        .catch(() => {});
-
-      // On desktop, auto-open browser tab with /autoclose; on mobile, let the user tap
-      // the plain pickerUri link directly so iOS/Android opens the native Google Photos app.
-      if (!isMobile) {
-        window.open(`${session.pickerUri}/autoclose`, '_blank', 'noopener');
-      }
+      window.open(`${session.pickerUri}/autoclose`, '_blank', 'noopener');
 
       const intervalMs = parsePollIntervalMs(
         session.pollingConfig?.pollInterval
@@ -265,6 +243,20 @@ export default function AdminPanel({
     }
   };
 
+  const handleDisconnectUserPicker = async () => {
+    setPickerError(null);
+    try {
+      await disconnectUserPicker();
+      await loadData();
+    } catch (err) {
+      setPickerError(
+        err instanceof Error
+          ? err.message
+          : 'Failed to disconnect Google Photos.'
+      );
+    }
+  };
+
   const handleCancelPicker = async () => {
     cancelledRef.current = true;
     clearPollTimer();
@@ -272,7 +264,6 @@ export default function AdminPanel({
       await deletePickerSession(pickerSession.id).catch(() => {});
     }
     setPickerSession(null);
-    setPickerQrDataUrl(null);
     setPickerPhase('idle');
   };
 
@@ -414,25 +405,9 @@ export default function AdminPanel({
             <p className="muted">Checking Photos Picker permission...</p>
           ) : !driveStatus?.connected ? (
             <p className="muted small">
-              Connect your Google account above before importing from Google
-              Photos.
+              Connect the shared Google Drive storage above before importing
+              from Google Photos.
             </p>
-          ) : !driveStatus.pickerEnabled ? (
-            <div className="drive-status warn">
-              <p className="small" style={{ marginTop: 0 }}>
-                Your current <code>GOOGLE_REFRESH_TOKEN</code> only has Drive
-                access. Enable <strong>Google Photos Picker API</strong> in
-                Google Cloud Console, then reconnect once to grant{' '}
-                <code>photospicker.mediaitems.readonly</code> and update{' '}
-                <code>GOOGLE_REFRESH_TOKEN</code>.
-              </p>
-              <a
-                className="btn-primary inline-btn"
-                href="/api/admin/google/connect"
-              >
-                Reconnect Google (Enable Photos Picker)
-              </a>
-            </div>
           ) : (
             <div className="picker-box">
               {pickerError && <div className="error-banner">{pickerError}</div>}
@@ -440,17 +415,54 @@ export default function AdminPanel({
               {pickerPhase === 'idle' && (
                 <>
                   <p className="muted small" style={{ marginTop: 0 }}>
-                    Select existing photos or videos from your Google Photos
-                    library. Selected items are copied into Google Drive and
-                    cached in R2 for all family members.
+                    {driveStatus.userPickerConnected
+                      ? 'Signed in with your personal Google Photos account (~1 hour session). Selected items are copied into the shared Google Drive and cached in R2.'
+                      : 'Sign in with your own Google Photos account to import your photos into the shared Google Drive, or use the owner account if enabled.'}
                   </p>
-                  <button
-                    type="button"
-                    className="btn-primary"
-                    onClick={handleStartPicker}
-                  >
-                    Pick &amp; Import from Google Photos
-                  </button>
+                  <div className="invite-actions" style={{ flexWrap: 'wrap' }}>
+                    {driveStatus.userPickerConnected ? (
+                      <>
+                        <button
+                          type="button"
+                          className="btn-primary"
+                          onClick={() => handleStartPicker('user')}
+                        >
+                          Pick &amp; Import from My Google Photos
+                        </button>
+                        <a
+                          className="btn-secondary"
+                          href="/api/admin/picker/connect"
+                        >
+                          Switch Google Account
+                        </a>
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          onClick={handleDisconnectUserPicker}
+                        >
+                          Disconnect
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <a
+                          className="btn-primary"
+                          href="/api/admin/picker/connect"
+                        >
+                          Sign in with My Google Photos
+                        </a>
+                        {driveStatus.ownerPickerEnabled && (
+                          <button
+                            type="button"
+                            className="btn-secondary"
+                            onClick={() => handleStartPicker('owner')}
+                          >
+                            Import from Owner Google Photos
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </div>
                 </>
               )}
 
@@ -461,24 +473,18 @@ export default function AdminPanel({
               {pickerPhase === 'picking' && pickerSession && (
                 <div className="picker-waiting">
                   <p className="small" style={{ marginTop: 0 }}>
-                    {isMobile
-                      ? 'Tap below to open the Google Photos app, choose your photos, and tap Done.'
-                      : 'Select your photos in Google Photos and click Done — or scan the QR code below to pick from your phone.'}
+                    Select your photos in Google Photos and tap{' '}
+                    <strong>Done</strong>. If the tab did not open
+                    automatically, tap below:
                   </p>
                   <div className="invite-actions">
                     <a
                       className="btn-primary"
-                      href={
-                        isMobile
-                          ? pickerSession.pickerUri
-                          : `${pickerSession.pickerUri}/autoclose`
-                      }
+                      href={`${pickerSession.pickerUri}/autoclose`}
                       target="_blank"
                       rel="noopener noreferrer"
                     >
-                      {isMobile
-                        ? 'Open Google Photos App'
-                        : 'Open Google Photos Picker'}
+                      Open Google Photos Picker
                     </a>
                     <button
                       type="button"
@@ -488,20 +494,6 @@ export default function AdminPanel({
                       Cancel
                     </button>
                   </div>
-                  {!isMobile && pickerQrDataUrl && (
-                    <div className="picker-qr">
-                      <img
-                        src={pickerQrDataUrl}
-                        alt="QR code to open Google Photos Picker on mobile"
-                        width={180}
-                        height={180}
-                      />
-                      <span className="muted small">
-                        Scan with your phone camera to open the Google Photos
-                        app
-                      </span>
-                    </div>
-                  )}
                 </div>
               )}
 
@@ -535,7 +527,11 @@ export default function AdminPanel({
                       <button
                         type="button"
                         className="btn-secondary inline-btn"
-                        onClick={handleStartPicker}
+                        onClick={() =>
+                          handleStartPicker(
+                            driveStatus.userPickerConnected ? 'user' : 'owner'
+                          )
+                        }
                       >
                         Import More Photos
                       </button>

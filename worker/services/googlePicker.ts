@@ -1,5 +1,3 @@
-import { getGoogleAccessToken } from './googleAuth';
-
 const PICKER_API_BASE = 'https://photospicker.googleapis.com/v1';
 
 export interface PickerPollingConfig {
@@ -51,8 +49,9 @@ export function isAllowedPickerBaseUrl(rawUrl: string): boolean {
   }
 }
 
-export async function createPickerSession(env: Env): Promise<PickerSession> {
-  const accessToken = await getGoogleAccessToken(env);
+export async function createPickerSession(
+  accessToken: string
+): Promise<PickerSession> {
   const res = await fetch(`${PICKER_API_BASE}/sessions`, {
     method: 'POST',
     headers: {
@@ -73,10 +72,9 @@ export async function createPickerSession(env: Env): Promise<PickerSession> {
 }
 
 export async function getPickerSession(
-  env: Env,
+  accessToken: string,
   sessionId: string
 ): Promise<PickerSession> {
-  const accessToken = await getGoogleAccessToken(env);
   const res = await fetch(
     `${PICKER_API_BASE}/sessions/${encodeURIComponent(sessionId)}`,
     {
@@ -95,11 +93,10 @@ export async function getPickerSession(
 }
 
 export async function listPickerMediaItems(
-  env: Env,
+  accessToken: string,
   sessionId: string,
   pageToken?: string
 ): Promise<{ mediaItems: PickedMediaItem[]; nextPageToken?: string }> {
-  const accessToken = await getGoogleAccessToken(env);
   const url = new URL(`${PICKER_API_BASE}/mediaItems`);
   url.searchParams.set('sessionId', sessionId);
   url.searchParams.set('pageSize', '100');
@@ -130,10 +127,9 @@ export async function listPickerMediaItems(
 }
 
 export async function deletePickerSession(
-  env: Env,
+  accessToken: string,
   sessionId: string
 ): Promise<void> {
-  const accessToken = await getGoogleAccessToken(env);
   const res = await fetch(
     `${PICKER_API_BASE}/sessions/${encodeURIComponent(sessionId)}`,
     {
@@ -151,7 +147,7 @@ export async function deletePickerSession(
 }
 
 export async function fetchPickerMediaBytes(
-  env: Env,
+  accessToken: string,
   baseUrl: string,
   paramSuffix: string
 ): Promise<Response> {
@@ -159,7 +155,6 @@ export async function fetchPickerMediaBytes(
     throw new Error('Invalid Google Photos Picker baseUrl.');
   }
 
-  const accessToken = await getGoogleAccessToken(env);
   return fetch(`${baseUrl}${paramSuffix}`, {
     headers: { Authorization: `Bearer ${accessToken}` },
   });

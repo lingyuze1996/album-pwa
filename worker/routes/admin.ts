@@ -22,6 +22,7 @@ import {
 } from '../services/database';
 import {
   buildGoogleAuthUrl,
+  buildUserPickerAuthUrl,
   exchangeAuthCodeForTokens,
   getGoogleAccessToken,
   getTokenScopes,
@@ -41,6 +42,59 @@ import { getStorageProvider } from '../services/storage';
 import { generateInviteCode, generateToken } from '../utils/crypto';
 
 const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
+const PICKER_SESSION_SOURCE_TTL_MS = 2 * 60 * 60 * 1000;
+
+type OAuthStatePayload = {
+  mode: 'drive_owner' | 'user_picker';
+  redirectUri: string;
+  userId: string;
+};
+
+type PickerTokenSource = 'user' | 'owner';
+
+function userPickerTokenKey(userId: string): string {
+  return `user_picker_token:${userId}`;
+}
+
+function pickerSessionSourceKey(userId: string, sessionId: string): string {
+  return `picker_session_source:${userId}:${sessionId}`;
+}
+
+async function resolvePickerAccessToken(
+  env: Env,
+  userId: string,
+  source: PickerTokenSource
+): Promise<string> {
+  if (source === 'user') {
+    const token = await getKvState(env, userPickerTokenKey(userId));
+    if (!token) {
+      throw new HTTPException(401, {
+        message:
+          'Your Google Photos session expired. Please click "Sign in with my Google Photos" again.',
+      });
+    }
+    return token;
+  }
+  return getGoogleAccessToken(env);
+}
+
+async function resolveTokenForSession(
+  env: Env,
+  userId: string,
+  sessionId: string
+): Promise<string> {
+  const storedSource = await getKvState(
+    env,
+    pickerSessionSourceKey(userId, sessionId)
+  );
+  if (storedSource === 'user' || storedSource === 'owner') {
+    return resolvePickerAccessToken(env, userId, storedSource);
+  }
+  // Fallback if source marker expired: prefer user token if present, else owner token
+  const userToken = await getKvState(env, userPickerTokenKey(userId));
+  if (userToken) return userToken;
+  return getGoogleAccessToken(env);
+}
 
 const admin = new Hono<AuthEnv>();
 
@@ -131,15 +185,21 @@ admin.delete('/invites/:code', async (c) => {
 // ── Google Drive & Picker OAuth Status + Setup Helper ─────────────────────────
 
 admin.get('/google/status', async (c) => {
+  const user = c.get('user');
   const { hasClientConfig, hasRefreshToken } = hasGoogleCredentials(c.env);
+  const userPickerToken = await getKvState(c.env, userPickerTokenKey(user.id));
+  const userPickerConnected = Boolean(userPickerToken);
+
   if (!hasClientConfig || !hasRefreshToken) {
     return c.json({
       configured: hasClientConfig,
       connected: false,
-      pickerEnabled: false,
+      pickerEnabled: userPickerConnected,
+      ownerPickerEnabled: false,
+      userPickerConnected,
       error: !hasClientConfig
         ? 'GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET not configured.'
-        : 'GOOGLE_REFRESH_TOKEN not set yet. Use "Connect Google Drive" below.',
+        : 'GOOGLE_REFRESH_TOKEN not set yet. Use "Connect Google Account" below.',
     });
   }
 
@@ -160,7 +220,9 @@ admin.get('/google/status', async (c) => {
       return c.json({
         configured: true,
         connected: false,
-        pickerEnabled: false,
+        pickerEnabled: userPickerConnected,
+        ownerPickerEnabled: false,
+        userPickerConnected,
         error: `Google Drive API error (${aboutRes.status}): ${detail.slice(0, 200)}`,
       });
     }
@@ -175,10 +237,14 @@ admin.get('/google/status', async (c) => {
       };
     };
 
+    const ownerPickerEnabled = scopes.includes(PHOTOS_PICKER_SCOPE);
+
     return c.json({
       configured: true,
       connected: true,
-      pickerEnabled: scopes.includes(PHOTOS_PICKER_SCOPE),
+      pickerEnabled: ownerPickerEnabled || userPickerConnected,
+      ownerPickerEnabled,
+      userPickerConnected,
       account: data.user ?? null,
       storageQuota: data.storageQuota ?? null,
     });
@@ -186,13 +252,16 @@ admin.get('/google/status', async (c) => {
     return c.json({
       configured: true,
       connected: false,
-      pickerEnabled: false,
+      pickerEnabled: userPickerConnected,
+      ownerPickerEnabled: false,
+      userPickerConnected,
       error: err instanceof Error ? err.message : String(err),
     });
   }
 });
 
 admin.get('/google/connect', async (c) => {
+  const user = c.get('user');
   const { hasClientConfig } = hasGoogleCredentials(c.env);
   if (!hasClientConfig) {
     throw new HTTPException(400, {
@@ -203,11 +272,16 @@ admin.get('/google/connect', async (c) => {
   const state = generateToken(16);
   const origin = new URL(c.req.url).origin;
   const redirectUri = `${origin}/api/admin/google/callback`;
+  const payload: OAuthStatePayload = {
+    mode: 'drive_owner',
+    redirectUri,
+    userId: user.id,
+  };
 
   await setKvState(
     c.env,
     `google_oauth_state:${state}`,
-    redirectUri,
+    JSON.stringify(payload),
     Date.now() + OAUTH_STATE_TTL_MS
   );
 
@@ -215,7 +289,44 @@ admin.get('/google/connect', async (c) => {
   return c.redirect(url);
 });
 
+admin.get('/picker/connect', async (c) => {
+  const user = c.get('user');
+  const { hasClientConfig } = hasGoogleCredentials(c.env);
+  if (!hasClientConfig) {
+    throw new HTTPException(400, {
+      message: 'Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET first.',
+    });
+  }
+
+  const state = generateToken(16);
+  const origin = new URL(c.req.url).origin;
+  // Reuse the same registered Google OAuth callback URI
+  const redirectUri = `${origin}/api/admin/google/callback`;
+  const payload: OAuthStatePayload = {
+    mode: 'user_picker',
+    redirectUri,
+    userId: user.id,
+  };
+
+  await setKvState(
+    c.env,
+    `google_oauth_state:${state}`,
+    JSON.stringify(payload),
+    Date.now() + OAUTH_STATE_TTL_MS
+  );
+
+  const url = buildUserPickerAuthUrl(c.env, redirectUri, state);
+  return c.redirect(url);
+});
+
+admin.post('/picker/disconnect', async (c) => {
+  const user = c.get('user');
+  await deleteKvState(c.env, userPickerTokenKey(user.id));
+  return c.json({ ok: true });
+});
+
 admin.get('/google/callback', async (c) => {
+  const currentUser = c.get('user');
   const error = c.req.query('error');
   if (error) {
     return c.html(
@@ -231,16 +342,62 @@ admin.get('/google/callback', async (c) => {
   }
 
   const stateKey = `google_oauth_state:${state}`;
-  const redirectUri = await getKvState(c.env, stateKey);
+  const rawState = await getKvState(c.env, stateKey);
   await deleteKvState(c.env, stateKey);
 
-  if (!redirectUri) {
+  if (!rawState) {
     throw new HTTPException(400, {
       message: 'OAuth state expired or invalid. Please start again.',
     });
   }
 
-  const tokens = await exchangeAuthCodeForTokens(c.env, code, redirectUri);
+  let parsedState: OAuthStatePayload;
+  try {
+    parsedState = JSON.parse(rawState) as OAuthStatePayload;
+  } catch {
+    parsedState = {
+      mode: 'drive_owner',
+      redirectUri: rawState,
+      userId: currentUser.id,
+    };
+  }
+
+  if (parsedState.userId !== currentUser.id) {
+    throw new HTTPException(403, {
+      message: 'OAuth state does not match the signed-in user.',
+    });
+  }
+
+  const tokens = await exchangeAuthCodeForTokens(
+    c.env,
+    code,
+    parsedState.redirectUri
+  );
+
+  if (parsedState.mode === 'user_picker') {
+    const grantedScopes = tokens.scope
+      ? tokens.scope.split(/\s+/).filter(Boolean)
+      : await getTokenScopes(tokens.accessToken);
+    if (!grantedScopes.includes(PHOTOS_PICKER_SCOPE)) {
+      return c.html(
+        `<h1>Google Photos Permission Not Granted</h1>
+         <p>Please check the Google Photos Picker permission box when signing in.</p>
+         <p><a href="/api/admin/picker/connect">Try again</a> · <a href="/">Back to Album</a></p>`,
+        400
+      );
+    }
+
+    const ttlMs = Math.max(60_000, (tokens.expiresIn - 120) * 1000);
+    await setKvState(
+      c.env,
+      userPickerTokenKey(currentUser.id),
+      tokens.accessToken,
+      Date.now() + ttlMs
+    );
+
+    return c.redirect('/?openAdmin=picker');
+  }
+
   if (!tokens.refreshToken) {
     return c.html(
       `<h1>No Refresh Token Returned</h1>
@@ -276,13 +433,13 @@ function extFromContentType(contentType: string): 'jpg' | 'webp' | 'png' {
 }
 
 async function fetchSizedPickerDerivative(
-  env: Env,
+  accessToken: string,
   baseUrl: string,
   suffixes: string[],
   maxBytes: number
 ): Promise<{ data: ArrayBuffer; contentType: string } | null> {
   for (const suffix of suffixes) {
-    const res = await fetchPickerMediaBytes(env, baseUrl, suffix);
+    const res = await fetchPickerMediaBytes(accessToken, baseUrl, suffix);
     if (!res.ok) continue;
     const buf = await res.arrayBuffer();
     if (buf.byteLength > 0 && buf.byteLength <= maxBytes) {
@@ -294,31 +451,63 @@ async function fetchSizedPickerDerivative(
 }
 
 admin.post('/picker/sessions', async (c) => {
-  const session = await createPickerSession(c.env);
-  return c.json({ session }, 201);
+  const user = c.get('user');
+  const body = (await c.req.json().catch(() => ({}))) as {
+    source?: PickerTokenSource;
+  };
+
+  let source: PickerTokenSource;
+  if (body.source === 'user' || body.source === 'owner') {
+    source = body.source;
+  } else {
+    const hasUserToken = Boolean(
+      await getKvState(c.env, userPickerTokenKey(user.id))
+    );
+    source = hasUserToken ? 'user' : 'owner';
+  }
+
+  const accessToken = await resolvePickerAccessToken(c.env, user.id, source);
+  const session = await createPickerSession(accessToken);
+
+  await setKvState(
+    c.env,
+    pickerSessionSourceKey(user.id, session.id),
+    source,
+    Date.now() + PICKER_SESSION_SOURCE_TTL_MS
+  );
+
+  return c.json({ session, source }, 201);
 });
 
 admin.get('/picker/sessions/:sessionId', async (c) => {
+  const user = c.get('user');
   const sessionId = c.req.param('sessionId');
-  const session = await getPickerSession(c.env, sessionId);
+  const accessToken = await resolveTokenForSession(c.env, user.id, sessionId);
+  const session = await getPickerSession(accessToken, sessionId);
   return c.json({ session });
 });
 
 admin.get('/picker/sessions/:sessionId/items', async (c) => {
+  const user = c.get('user');
   const sessionId = c.req.param('sessionId');
   const pageToken = c.req.query('pageToken') || undefined;
-  const result = await listPickerMediaItems(c.env, sessionId, pageToken);
+  const accessToken = await resolveTokenForSession(c.env, user.id, sessionId);
+  const result = await listPickerMediaItems(accessToken, sessionId, pageToken);
   return c.json(result);
 });
 
 admin.delete('/picker/sessions/:sessionId', async (c) => {
+  const user = c.get('user');
   const sessionId = c.req.param('sessionId');
-  await deletePickerSession(c.env, sessionId);
+  const accessToken = await resolveTokenForSession(c.env, user.id, sessionId);
+  await deletePickerSession(accessToken, sessionId);
+  await deleteKvState(c.env, pickerSessionSourceKey(user.id, sessionId));
   return c.json({ ok: true });
 });
 
 admin.post('/picker/sessions/:sessionId/import-item', async (c) => {
   const user = c.get('user');
+  const sessionId = c.req.param('sessionId');
   const body = (await c.req.json().catch(() => ({}))) as {
     item?: PickedMediaItem;
   };
@@ -326,7 +515,8 @@ admin.post('/picker/sessions/:sessionId/import-item', async (c) => {
 
   if (!item?.id || !item.mediaFile?.baseUrl || !item.mediaFile?.filename) {
     throw new HTTPException(400, {
-      message: 'Valid PickedMediaItem (id, mediaFile.baseUrl, filename) is required.',
+      message:
+        'Valid PickedMediaItem (id, mediaFile.baseUrl, filename) is required.',
     });
   }
   if (!isAllowedPickerBaseUrl(item.mediaFile.baseUrl)) {
@@ -335,8 +525,8 @@ admin.post('/picker/sessions/:sessionId/import-item', async (c) => {
     });
   }
 
-  // Dedupe: skip if already imported and still present in the album
-  const dedupeKey = `picker_imported:${item.id}`;
+  // Dedupe: skip if already imported by this user and still present in the album
+  const dedupeKey = `picker_imported:${user.id}:${item.id}`;
   const existingMediaId = await getKvState(c.env, dedupeKey);
   if (existingMediaId) {
     const existingRow = await getMediaRowById(c.env, existingMediaId);
@@ -354,6 +544,12 @@ admin.post('/picker/sessions/:sessionId/import-item', async (c) => {
     }
   }
 
+  const pickerAccessToken = await resolveTokenForSession(
+    c.env,
+    user.id,
+    sessionId
+  );
+
   const isVideo =
     item.type === 'VIDEO' || item.mediaFile.mimeType.startsWith('video/');
   const mediaKind: MediaKind = isVideo ? 'video' : 'image';
@@ -369,9 +565,9 @@ admin.post('/picker/sessions/:sessionId/import-item', async (c) => {
   const mediaId = crypto.randomUUID();
   const provider = getStorageProvider('google_drive');
 
-  // 1. Download original (or transcoded video via =dv) and stream into Google Drive
+  // 1. Download original (or transcoded video via =dv) using picker token and stream into shared Google Drive
   const originalRes = await fetchPickerMediaBytes(
-    c.env,
+    pickerAccessToken,
     item.mediaFile.baseUrl,
     isVideo ? '=dv' : '=d'
   );
@@ -410,7 +606,7 @@ admin.post('/picker/sessions/:sessionId/import-item', async (c) => {
   try {
     const [thumbResult, previewResult] = await Promise.all([
       fetchSizedPickerDerivative(
-        c.env,
+        pickerAccessToken,
         item.mediaFile.baseUrl,
         ['=w400-h400-c', '=w300-h300-c'],
         DERIVATIVE_LIMITS.thumbMaxBytes
@@ -418,7 +614,7 @@ admin.post('/picker/sessions/:sessionId/import-item', async (c) => {
       isVideo
         ? Promise.resolve(null)
         : fetchSizedPickerDerivative(
-            c.env,
+            pickerAccessToken,
             item.mediaFile.baseUrl,
             ['=w1600', '=w1200', '=w800'],
             DERIVATIVE_LIMITS.previewMaxBytes
@@ -456,7 +652,6 @@ admin.post('/picker/sessions/:sessionId/import-item', async (c) => {
     const mediaItem = await getTimelineItemById(c.env, mediaId, user);
     return c.json({ status: 'imported', media: mediaItem }, 201);
   } catch (err) {
-    // Clean up partial D1 record & Drive file if finalizing failed
     await deleteMediaRow(c.env, mediaId).catch(() => {});
     await provider.deleteFile(c.env, uploaded.providerFileId).catch(() => {});
     throw err;

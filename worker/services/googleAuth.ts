@@ -44,6 +44,23 @@ export function buildGoogleAuthUrl(
   return `${GOOGLE_AUTH_ENDPOINT}?${params.toString()}`;
 }
 
+export function buildUserPickerAuthUrl(
+  env: Env,
+  redirectUri: string,
+  state: string
+): string {
+  const params = new URLSearchParams({
+    client_id: env.GOOGLE_CLIENT_ID ?? '',
+    redirect_uri: redirectUri,
+    response_type: 'code',
+    scope: PHOTOS_PICKER_SCOPE,
+    access_type: 'online',
+    prompt: 'select_account consent',
+    state,
+  });
+  return `${GOOGLE_AUTH_ENDPOINT}?${params.toString()}`;
+}
+
 export async function exchangeAuthCodeForTokens(
   env: Env,
   code: string,
