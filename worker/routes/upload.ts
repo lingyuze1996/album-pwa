@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
-import type { MediaKind } from '../../types/metadata';
+import { DERIVATIVE_LIMITS, type MediaKind } from '../../types/metadata';
 import type { AuthEnv } from '../middleware/auth';
 import {
   attachDerivatives,
@@ -12,10 +12,11 @@ import {
 } from '../services/database';
 import { getStorageProvider } from '../services/storage';
 
-const MAX_THUMB_BYTES = 512 * 1024; // 512 KiB
-const MAX_PREVIEW_BYTES = 2.5 * 1024 * 1024; // 2.5 MiB
-
 const upload = new Hono<AuthEnv>();
+
+function derivativeExt(contentType: string): 'jpg' | 'webp' {
+  return contentType === 'image/jpeg' ? 'jpg' : 'webp';
+}
 
 function resolveMediaKind(mimeType: string): MediaKind {
   if (mimeType.startsWith('image/')) return 'image';
@@ -108,26 +109,28 @@ upload.put('/:id/derivatives', async (c) => {
   let previewKey: string | null = null;
 
   if (thumbEntry instanceof File && thumbEntry.size > 0) {
-    if (thumbEntry.size > MAX_THUMB_BYTES) {
+    if (thumbEntry.size > DERIVATIVE_LIMITS.thumbMaxBytes) {
       throw new HTTPException(400, {
-        message: 'Thumbnail exceeds maximum allowed size (512 KiB).',
+        message: `Thumbnail exceeds maximum allowed size (${Math.round(DERIVATIVE_LIMITS.thumbMaxBytes / 1024)} KiB).`,
       });
     }
-    thumbKey = `thumbs/${id}.webp`;
+    const contentType = thumbEntry.type || 'image/webp';
+    thumbKey = `thumbs/${id}.${derivativeExt(contentType)}`;
     await c.env.R2.put(thumbKey, await thumbEntry.arrayBuffer(), {
-      httpMetadata: { contentType: thumbEntry.type || 'image/webp' },
+      httpMetadata: { contentType },
     });
   }
 
   if (previewEntry instanceof File && previewEntry.size > 0) {
-    if (previewEntry.size > MAX_PREVIEW_BYTES) {
+    if (previewEntry.size > DERIVATIVE_LIMITS.previewMaxBytes) {
       throw new HTTPException(400, {
-        message: 'Preview exceeds maximum allowed size (2.5 MiB).',
+        message: `Preview exceeds maximum allowed size (${(DERIVATIVE_LIMITS.previewMaxBytes / (1024 * 1024)).toFixed(1)} MiB).`,
       });
     }
-    previewKey = `previews/${id}.webp`;
+    const contentType = previewEntry.type || 'image/webp';
+    previewKey = `previews/${id}.${derivativeExt(contentType)}`;
     await c.env.R2.put(previewKey, await previewEntry.arrayBuffer(), {
-      httpMetadata: { contentType: previewEntry.type || 'image/webp' },
+      httpMetadata: { contentType },
     });
   }
 

@@ -1,6 +1,6 @@
 import type { ListMediaResponse, MediaItem } from '../../types/metadata';
 import type { Invite, User } from '../../types/user';
-import { processMediaFile } from '../utils/mediaProcessor';
+import { inferMimeType, processMediaFile } from '../utils/mediaProcessor';
 
 export class ApiError extends Error {
   status: number;
@@ -129,13 +129,14 @@ export interface UploadProgressEvent {
 function putFileDirectToDrive(
   uploadUrl: string,
   file: File,
+  mimeType: string,
   onProgress: (percent: number) => void
 ): Promise<{ id: string }> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('PUT', uploadUrl);
-    if (file.type) {
-      xhr.setRequestHeader('Content-Type', file.type);
+    if (mimeType) {
+      xhr.setRequestHeader('Content-Type', mimeType);
     }
 
     xhr.upload.onprogress = (ev) => {
@@ -186,10 +187,12 @@ async function uploadDerivatives(
   if (!thumb && !preview) return;
   const form = new FormData();
   if (thumb) {
-    form.append('thumb', thumb, 'thumb.webp');
+    const ext = thumb.type === 'image/jpeg' ? 'jpg' : 'webp';
+    form.append('thumb', thumb, `thumb.${ext}`);
   }
   if (preview) {
-    form.append('preview', preview, 'preview.webp');
+    const ext = preview.type === 'image/jpeg' ? 'jpg' : 'webp';
+    form.append('preview', preview, `preview.${ext}`);
   }
   await apiFetch(`/api/upload/${encodeURIComponent(mediaId)}/derivatives`, {
     method: 'PUT',
@@ -204,7 +207,7 @@ export async function uploadFileWithProgress(
   onProgress({ stage: 'processing', percent: 0 });
   const processed = await processMediaFile(file);
 
-  const mimeType = file.type || 'application/octet-stream';
+  const mimeType = inferMimeType(file) || 'application/octet-stream';
   const init = await apiFetch<{ id: string; uploadUrl: string }>(
     '/api/upload/init',
     {
@@ -225,7 +228,7 @@ export async function uploadFileWithProgress(
   try {
     onProgress({ stage: 'uploading', percent: 0 });
     const [driveResult] = await Promise.all([
-      putFileDirectToDrive(init.uploadUrl, file, (percent) =>
+      putFileDirectToDrive(init.uploadUrl, file, mimeType, (percent) =>
         onProgress({ stage: 'uploading', percent })
       ),
       uploadDerivatives(init.id, processed.thumb, processed.preview),

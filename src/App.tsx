@@ -11,6 +11,7 @@ import {
 import AdminPanel from './components/AdminPanel';
 import Lightbox from './components/Lightbox';
 import { getThumbnailUrl } from './utils/assetsUrlMapper';
+import { isSupportedMediaFile } from './utils/mediaProcessor';
 
 type Props = {
   user: User;
@@ -74,9 +75,7 @@ function App({ user, onSignOut }: Props) {
   }, [page, pageSize, refresh]);
 
   const startUploads = async (fileList: FileList | File[]) => {
-    const files = Array.from(fileList).filter(
-      (f) => f.type.startsWith('image/') || f.type.startsWith('video/')
-    );
+    const files = Array.from(fileList).filter(isSupportedMediaFile);
     if (files.length === 0) return;
 
     const entries = files.map((file) => ({
