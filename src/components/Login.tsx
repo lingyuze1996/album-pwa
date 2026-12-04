@@ -97,7 +97,7 @@ export default function LoginWrapper({ children }: Props) {
     return (
       <div className="auth-shell">
         <div className="auth-card">
-          <p className="muted">Loading Album...</p>
+          <p className="muted">Loading Ruby &amp; Co....</p>
         </div>
       </div>
     );
@@ -111,7 +111,7 @@ export default function LoginWrapper({ children }: Props) {
     <div className="auth-shell">
       <div className="auth-card">
         <div className="auth-header">
-          <h1>Family Album</h1>
+          <h1>Ruby &amp; Co.</h1>
           <p className="muted">
             {needsBootstrap
               ? 'First-time setup: create the administrator account.'

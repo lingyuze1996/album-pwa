@@ -342,7 +342,7 @@ admin.get('/google/callback', async (c) => {
   const error = c.req.query('error');
   if (error) {
     return c.html(
-      `<h1>Google OAuth Cancelled</h1><p>${escapeHtml(error)}</p><p><a href="/">Back to Album</a></p>`,
+      `<h1>Google OAuth Cancelled</h1><p>${escapeHtml(error)}</p><p><a href="/">Back to Ruby &amp; Co.</a></p>`,
       400
     );
   }
@@ -394,7 +394,7 @@ admin.get('/google/callback', async (c) => {
       return c.html(
         `<h1>Google Photos Permission Not Granted</h1>
          <p>Please check the Google Photos Picker permission box when signing in.</p>
-         <p><a href="/api/admin/picker/connect">Try again</a> · <a href="/">Back to Album</a></p>`,
+         <p><a href="/api/admin/picker/connect">Try again</a> · <a href="/">Back to Ruby &amp; Co.</a></p>`,
         400
       );
     }
@@ -414,7 +414,7 @@ admin.get('/google/callback', async (c) => {
     return c.html(
       `<h1>No Refresh Token Returned</h1>
        <p>Google did not return a refresh token. Revoke this app in your Google Account permissions and reconnect with <code>prompt=consent</code>.</p>
-       <p><a href="/">Back to Album</a></p>`,
+       <p><a href="/">Back to Ruby &amp; Co.</a></p>`,
       400
     );
   }
@@ -430,7 +430,7 @@ admin.get('/google/callback', async (c) => {
         <pre style="background:#111;color:#0f0;padding:16px;border-radius:8px;overflow:auto;word-break:break-all;">${escapeHtml(tokens.refreshToken)}</pre>
         <p><strong>Local dev (<code>.dev.vars</code>):</strong> <code>GOOGLE_REFRESH_TOKEN=${escapeHtml(tokens.refreshToken)}</code></p>
         <p><strong>Production:</strong> <code>npx wrangler secret put GOOGLE_REFRESH_TOKEN</code></p>
-        <p><a href="/">Return to Album</a></p>
+        <p><a href="/">Return to Ruby &amp; Co.</a></p>
       </body>
     </html>`
   );

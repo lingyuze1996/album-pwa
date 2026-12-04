@@ -169,7 +169,7 @@ function App({ user, onSignOut }: Props) {
     <div className="app-shell">
       <header className="topbar">
         <div className="brand">
-          <h1>Family Album</h1>
+          <h1>Ruby &amp; Co.</h1>
           <span className="muted small">{total} items</span>
         </div>
 
