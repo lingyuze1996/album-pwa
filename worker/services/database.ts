@@ -42,6 +42,7 @@ interface MediaTimelineRow extends MediaRow {
 interface InviteRow {
   code: string;
   created_by: string;
+  role: UserRole;
   max_uses: number;
   uses_count: number;
   expires_at: number | null;
@@ -74,7 +75,9 @@ export function toMediaItem(row: MediaTimelineRow, viewer: User): MediaItem {
     hasThumb: Boolean(row.r2_thumb_key),
     hasPreview: Boolean(row.r2_preview_key),
     createdAt: row.created_at,
-    canDelete: viewer.role === 'admin' || row.uploaded_by === viewer.id,
+    canDelete:
+      viewer.role === 'admin' ||
+      (viewer.role === 'readwrite' && row.uploaded_by === viewer.id),
   };
 }
 
@@ -215,18 +218,20 @@ export async function createInvite(
   params: {
     code: string;
     createdBy: string;
+    role: UserRole;
     maxUses: number;
     expiresAt: number | null;
   }
 ): Promise<Invite> {
   const createdAt = Date.now();
   await env.D1.prepare(
-    `INSERT INTO invites (code, created_by, max_uses, uses_count, expires_at, created_at)
-     VALUES (?, ?, ?, 0, ?, ?)`
+    `INSERT INTO invites (code, created_by, role, max_uses, uses_count, expires_at, created_at)
+     VALUES (?, ?, ?, ?, 0, ?, ?)`
   )
     .bind(
       params.code,
       params.createdBy,
+      params.role,
       params.maxUses,
       params.expiresAt,
       createdAt
@@ -236,6 +241,7 @@ export async function createInvite(
   return {
     code: params.code,
     createdBy: params.createdBy,
+    role: params.role,
     maxUses: params.maxUses,
     usesCount: 0,
     expiresAt: params.expiresAt,
@@ -245,7 +251,7 @@ export async function createInvite(
 
 export async function listInvites(env: Env): Promise<Invite[]> {
   const res = await env.D1.prepare(
-    `SELECT code, created_by, max_uses, uses_count, expires_at, created_at
+    `SELECT code, created_by, role, max_uses, uses_count, expires_at, created_at
      FROM invites
      ORDER BY created_at DESC`
   ).all<InviteRow>();
@@ -253,6 +259,7 @@ export async function listInvites(env: Env): Promise<Invite[]> {
   return (res.results ?? []).map((r) => ({
     code: r.code,
     createdBy: r.created_by,
+    role: r.role,
     maxUses: r.max_uses,
     usesCount: r.uses_count,
     expiresAt: r.expires_at,
@@ -267,17 +274,22 @@ export async function deleteInvite(env: Env, code: string): Promise<boolean> {
   return (res.meta?.changes ?? 0) > 0;
 }
 
-export async function consumeInvite(env: Env, code: string): Promise<boolean> {
-  const res = await env.D1.prepare(
+export async function consumeInvite(
+  env: Env,
+  code: string
+): Promise<{ role: UserRole } | null> {
+  const row = await env.D1.prepare(
     `UPDATE invites
      SET uses_count = uses_count + 1
      WHERE code = ?
        AND uses_count < max_uses
-       AND (expires_at IS NULL OR expires_at > ?)`
+       AND (expires_at IS NULL OR expires_at > ?)
+     RETURNING role`
   )
     .bind(code, Date.now())
-    .run();
-  return (res.meta?.changes ?? 0) === 1;
+    .first<{ role: UserRole }>();
+
+  return row ? { role: row.role } : null;
 }
 
 // ── Media ─────────────────────────────────────────────────────────────────────

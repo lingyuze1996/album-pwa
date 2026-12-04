@@ -30,6 +30,14 @@ export const sessionAuth = createMiddleware<AuthEnv>(async (c, next) => {
   await next();
 });
 
+export const requireWrite = createMiddleware<AuthEnv>(async (c, next) => {
+  const user = c.get('user');
+  if (!user || (user.role !== 'admin' && user.role !== 'readwrite')) {
+    throw new HTTPException(403, { message: 'Write access required' });
+  }
+  await next();
+});
+
 export const requireAdmin = createMiddleware<AuthEnv>(async (c, next) => {
   const user = c.get('user');
   if (!user || user.role !== 'admin') {

@@ -157,6 +157,13 @@ function App({ user, onSignOut }: Props) {
   const activeUploads = queue.filter(
     (q) => q.stage !== 'done' && q.stage !== 'error'
   ).length;
+  const canWrite = user.role === 'admin' || user.role === 'readwrite';
+  const roleLabel =
+    user.role === 'admin'
+      ? 'Admin'
+      : user.role === 'readwrite'
+        ? 'Read & Write'
+        : 'Read Only';
 
   return (
     <div className="app-shell">
@@ -169,7 +176,7 @@ function App({ user, onSignOut }: Props) {
         <div className="topbar-actions">
           <span className="user-pill">
             {user.displayName}
-            {user.role === 'admin' && <em className="role-badge">Admin</em>}
+            <em className="role-badge">{roleLabel}</em>
           </span>
           {user.role === 'admin' && (
             <button
@@ -187,53 +194,55 @@ function App({ user, onSignOut }: Props) {
       </header>
 
       <main className="main-content">
-        <section
-          className={isDragging ? 'upload-zone dragging' : 'upload-zone'}
-          onDragOver={(e) => {
-            e.preventDefault();
-            setIsDragging(true);
-          }}
-          onDragLeave={() => setIsDragging(false)}
-          onDrop={(e) => {
-            e.preventDefault();
-            setIsDragging(false);
-            if (e.dataTransfer.files.length > 0) {
-              startUploads(e.dataTransfer.files);
-            }
-          }}
-        >
-          <input
-            ref={fileInputRef}
-            type="file"
-            multiple
-            accept="image/*,video/*"
-            style={{ display: 'none' }}
-            onChange={(e) => {
-              if (e.target.files && e.target.files.length > 0) {
-                startUploads(e.target.files);
-                e.target.value = '';
+        {canWrite && (
+          <section
+            className={isDragging ? 'upload-zone dragging' : 'upload-zone'}
+            onDragOver={(e) => {
+              e.preventDefault();
+              setIsDragging(true);
+            }}
+            onDragLeave={() => setIsDragging(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setIsDragging(false);
+              if (e.dataTransfer.files.length > 0) {
+                startUploads(e.dataTransfer.files);
               }
             }}
-          />
-          <div>
-            <strong>Upload Photos & Videos</strong>
-            <p className="muted small">
-              Drop files here or click to choose. Originals upload directly to
-              Google Drive; thumbnails & previews cache on Cloudflare R2.
-            </p>
-          </div>
-          <button
-            type="button"
-            className="btn-primary"
-            onClick={() => fileInputRef.current?.click()}
           >
-            {activeUploads > 0
-              ? `Uploading (${activeUploads})...`
-              : 'Choose Files'}
-          </button>
-        </section>
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              accept="image/*,video/*"
+              style={{ display: 'none' }}
+              onChange={(e) => {
+                if (e.target.files && e.target.files.length > 0) {
+                  startUploads(e.target.files);
+                  e.target.value = '';
+                }
+              }}
+            />
+            <div>
+              <strong>Upload Photos & Videos</strong>
+              <p className="muted small">
+                Drop files here or click to choose. Originals upload directly to
+                Google Drive; thumbnails & previews cache on Cloudflare R2.
+              </p>
+            </div>
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={() => fileInputRef.current?.click()}
+            >
+              {activeUploads > 0
+                ? `Uploading (${activeUploads})...`
+                : 'Choose Files'}
+            </button>
+          </section>
+        )}
 
-        {queue.length > 0 && (
+        {canWrite && queue.length > 0 && (
           <section className="upload-queue">
             <div className="queue-header">
               <span className="small">

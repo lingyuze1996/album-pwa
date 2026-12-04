@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import { DERIVATIVE_LIMITS, type MediaKind } from '../../types/metadata';
+import { isUserRole, type UserRole } from '../../types/user';
 import { requireAdmin, type AuthEnv } from '../middleware/auth';
 import {
   attachDerivatives,
@@ -113,9 +114,9 @@ admin.patch('/users/:id/role', async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const role = body.role;
 
-  if (role !== 'admin' && role !== 'member') {
+  if (!isUserRole(role)) {
     throw new HTTPException(400, {
-      message: 'Role must be either "admin" or "member".',
+      message: 'Role must be "admin", "readwrite", or "readonly".',
     });
   }
 
@@ -130,7 +131,7 @@ admin.patch('/users/:id/role', async (c) => {
     });
   }
 
-  if (target.role === 'admin' && role === 'member') {
+  if (target.role === 'admin' && role !== 'admin') {
     const admins = await countAdmins(c.env);
     if (admins <= 1) {
       throw new HTTPException(400, {
@@ -154,6 +155,16 @@ admin.post('/invites', async (c) => {
   const user = c.get('user');
   const body = await c.req.json().catch(() => ({}));
   const maxUses = Math.min(100, Math.max(1, Number(body.maxUses) || 1));
+  const role: UserRole =
+    body.role === undefined
+      ? 'readonly'
+      : isUserRole(body.role)
+        ? body.role
+        : (() => {
+            throw new HTTPException(400, {
+              message: 'Invite role must be "admin", "readwrite", or "readonly".',
+            });
+          })();
   const expiresInDays =
     body.expiresInDays != null && Number(body.expiresInDays) > 0
       ? Math.min(365, Number(body.expiresInDays))
@@ -166,6 +177,7 @@ admin.post('/invites', async (c) => {
   const invite = await createInvite(c.env, {
     code: generateInviteCode(),
     createdBy: user.id,
+    role,
     maxUses,
     expiresAt,
   });

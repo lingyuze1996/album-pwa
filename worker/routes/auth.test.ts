@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { UserRole } from '../../types/user';
 import app from '../index';
 
 interface StoredUser {
@@ -7,7 +8,7 @@ interface StoredUser {
   display_name: string;
   password_hash: string;
   password_salt: string;
-  role: 'admin' | 'member';
+  role: UserRole;
   created_at: number;
 }
 
@@ -21,6 +22,7 @@ interface StoredSession {
 interface StoredInvite {
   code: string;
   created_by: string;
+  role: UserRole;
   max_uses: number;
   uses_count: number;
   expires_at: number | null;
@@ -68,7 +70,10 @@ function createInMemoryEnv(): Env {
             }
             return null as T | null;
           }
-          if (sql.includes('FROM sessions s') && sql.includes('INNER JOIN users u')) {
+          if (
+            sql.includes('FROM sessions s') &&
+            sql.includes('INNER JOIN users u')
+          ) {
             const tokenHash = String(args[0]);
             const now = Number(args[1]);
             const s = sessions.get(tokenHash);
@@ -83,7 +88,28 @@ function createInMemoryEnv(): Env {
               created_at: u.created_at,
             } as T;
           }
-          if (sql.includes("SELECT COUNT(*) AS count FROM media WHERE status = 'complete'")) {
+          if (
+            sql.includes('UPDATE invites') &&
+            sql.includes('RETURNING role')
+          ) {
+            const code = String(args[0]);
+            const now = Number(args[1]);
+            const inv = invites.get(code);
+            if (
+              !inv ||
+              inv.uses_count >= inv.max_uses ||
+              (inv.expires_at !== null && inv.expires_at <= now)
+            ) {
+              return null as T | null;
+            }
+            inv.uses_count += 1;
+            return { role: inv.role } as T;
+          }
+          if (
+            sql.includes(
+              "SELECT COUNT(*) AS count FROM media WHERE status = 'complete'"
+            )
+          ) {
             return { count: 0 } as T;
           }
           return null as T | null;
@@ -107,7 +133,7 @@ function createInMemoryEnv(): Env {
         },
         async run() {
           if (sql.includes('UPDATE users SET role = ? WHERE id = ?')) {
-            const role = args[0] as 'admin' | 'member';
+            const role = args[0] as UserRole;
             const id = String(args[1]);
             const u = users.get(id);
             if (!u) return { success: true, meta: { changes: 0 } };
@@ -121,7 +147,7 @@ function createInMemoryEnv(): Env {
               display_name: String(args[2]),
               password_hash: String(args[3]),
               password_salt: String(args[4]),
-              role: args[5] as 'admin' | 'member',
+              role: args[5] as UserRole,
               created_at: Number(args[6]),
             };
             users.set(u.id, u);
@@ -145,26 +171,13 @@ function createInMemoryEnv(): Env {
             const inv: StoredInvite = {
               code: String(args[0]),
               created_by: String(args[1]),
-              max_uses: Number(args[2]),
+              role: args[2] as UserRole,
+              max_uses: Number(args[3]),
               uses_count: 0,
-              expires_at: (args[3] as number | null) ?? null,
-              created_at: Number(args[4]),
+              expires_at: (args[4] as number | null) ?? null,
+              created_at: Number(args[5]),
             };
             invites.set(inv.code, inv);
-            return { success: true, meta: { changes: 1 } };
-          }
-          if (sql.includes('UPDATE invites')) {
-            const code = String(args[0]);
-            const now = Number(args[1]);
-            const inv = invites.get(code);
-            if (
-              !inv ||
-              inv.uses_count >= inv.max_uses ||
-              (inv.expires_at !== null && inv.expires_at <= now)
-            ) {
-              return { success: true, meta: { changes: 0 } };
-            }
-            inv.uses_count += 1;
             return { success: true, meta: { changes: 1 } };
           }
           if (sql.includes('DELETE FROM invites')) {
@@ -190,8 +203,8 @@ function extractCookie(res: Response): string {
   return header.split(';')[0];
 }
 
-describe('auth & admin routes', () => {
-  it('supports one-time bootstrap, invite registration, and enforces auth/admin guards', async () => {
+describe('auth & access management routes', () => {
+  it('enforces bootstrap, invite roles, and 3-tier access (admin, readwrite, readonly)', async () => {
     const env = createInMemoryEnv();
 
     // Unauthenticated requests to protected routes return 401
@@ -258,7 +271,7 @@ describe('auth & admin routes', () => {
     );
     expect(secondBootstrap.status).toBe(403);
 
-    // Admin creates a single-use invite
+    // Admin creates a single-use readonly invite
     const createInvRes = await app.request(
       '/api/admin/invites',
       {
@@ -267,16 +280,17 @@ describe('auth & admin routes', () => {
           'Content-Type': 'application/json',
           Cookie: adminCookie,
         },
-        body: JSON.stringify({ maxUses: 1 }),
+        body: JSON.stringify({ role: 'readonly', maxUses: 1 }),
       },
       env
     );
     expect(createInvRes.status).toBe(201);
     const { invite } = (await createInvRes.json()) as {
-      invite: { code: string };
+      invite: { code: string; role: UserRole };
     };
+    expect(invite.role).toBe('readonly');
 
-    // Family member registers with invite code
+    // Alice registers with readonly invite code
     const regRes = await app.request(
       '/api/auth/register',
       {
@@ -292,7 +306,9 @@ describe('auth & admin routes', () => {
       env
     );
     expect(regRes.status).toBe(201);
-    const memberCookie = extractCookie(regRes);
+    const regBody = (await regRes.json()) as { user: { role: UserRole } };
+    expect(regBody.user.role).toBe('readonly');
+    const aliceCookie = extractCookie(regRes);
 
     // Reusing the single-use invite fails
     const reuseRes = await app.request(
@@ -311,22 +327,40 @@ describe('auth & admin routes', () => {
     );
     expect(reuseRes.status).toBe(400);
 
-    // Member can access /api/list, but is rejected from /api/admin/invites
-    const memberList = await app.request(
+    // Readonly user can list media, but gets 403 on upload, delete, and admin routes
+    const aliceList = await app.request(
       '/api/list',
-      { headers: { Cookie: memberCookie } },
+      { headers: { Cookie: aliceCookie } },
       env
     );
-    expect(memberList.status).toBe(200);
+    expect(aliceList.status).toBe(200);
 
-    const memberAdmin = await app.request(
+    const aliceUpload = await app.request(
+      '/api/upload/init',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: aliceCookie },
+        body: JSON.stringify({ name: 'a.jpg', size: 10, mimeType: 'image/jpeg' }),
+      },
+      env
+    );
+    expect(aliceUpload.status).toBe(403);
+
+    const aliceDelete = await app.request(
+      '/api/media/some-id',
+      { method: 'DELETE', headers: { Cookie: aliceCookie } },
+      env
+    );
+    expect(aliceDelete.status).toBe(403);
+
+    const aliceAdmin = await app.request(
       '/api/admin/invites',
-      { headers: { Cookie: memberCookie } },
+      { headers: { Cookie: aliceCookie } },
       env
     );
-    expect(memberAdmin.status).toBe(403);
+    expect(aliceAdmin.status).toBe(403);
 
-    // Admin lists users and promotes Alice to admin
+    // Admin lists users
     const usersRes = await app.request(
       '/api/admin/users',
       { headers: { Cookie: adminCookie } },
@@ -334,7 +368,7 @@ describe('auth & admin routes', () => {
     );
     expect(usersRes.status).toBe(200);
     const { users: allUsers } = (await usersRes.json()) as {
-      users: Array<{ id: string; username: string; role: string }>;
+      users: Array<{ id: string; username: string; role: UserRole }>;
     };
     const rogerUser = allUsers.find((u) => u.username === 'roger')!;
     const aliceUser = allUsers.find((u) => u.username === 'alice')!;
@@ -346,14 +380,44 @@ describe('auth & admin routes', () => {
       {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
-        body: JSON.stringify({ role: 'member' }),
+        body: JSON.stringify({ role: 'readwrite' }),
       },
       env
     );
     expect(selfDemote.status).toBe(400);
 
-    // Promote Alice to admin -> Alice immediately gains admin access
-    const promoteRes = await app.request(
+    // Promote Alice to readwrite -> passes requireWrite (hits 400 validation instead of 403), still blocked on admin
+    const toReadWrite = await app.request(
+      `/api/admin/users/${aliceUser.id}/role`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+        body: JSON.stringify({ role: 'readwrite' }),
+      },
+      env
+    );
+    expect(toReadWrite.status).toBe(200);
+
+    const aliceUploadAfterPromote = await app.request(
+      '/api/upload/init',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: aliceCookie },
+        body: JSON.stringify({}),
+      },
+      env
+    );
+    expect(aliceUploadAfterPromote.status).toBe(400);
+
+    const aliceStillNotAdmin = await app.request(
+      '/api/admin/users',
+      { headers: { Cookie: aliceCookie } },
+      env
+    );
+    expect(aliceStillNotAdmin.status).toBe(403);
+
+    // Promote Alice to admin -> immediately gains admin access
+    const toAdmin = await app.request(
       `/api/admin/users/${aliceUser.id}/role`,
       {
         method: 'PATCH',
@@ -362,30 +426,30 @@ describe('auth & admin routes', () => {
       },
       env
     );
-    expect(promoteRes.status).toBe(200);
+    expect(toAdmin.status).toBe(200);
 
     const aliceAsAdmin = await app.request(
       '/api/admin/users',
-      { headers: { Cookie: memberCookie } },
+      { headers: { Cookie: aliceCookie } },
       env
     );
     expect(aliceAsAdmin.status).toBe(200);
 
-    // Demote Alice back to member -> admin access revoked immediately
-    const demoteRes = await app.request(
+    // Demote Alice back to readonly -> admin and write revoked immediately
+    const toReadOnly = await app.request(
       `/api/admin/users/${aliceUser.id}/role`,
       {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
-        body: JSON.stringify({ role: 'member' }),
+        body: JSON.stringify({ role: 'readonly' }),
       },
       env
     );
-    expect(demoteRes.status).toBe(200);
+    expect(toReadOnly.status).toBe(200);
 
     const aliceAfterDemote = await app.request(
       '/api/admin/users',
-      { headers: { Cookie: memberCookie } },
+      { headers: { Cookie: aliceCookie } },
       env
     );
     expect(aliceAfterDemote.status).toBe(403);
@@ -393,12 +457,12 @@ describe('auth & admin routes', () => {
     // Logout invalidates session
     await app.request(
       '/api/auth/logout',
-      { method: 'POST', headers: { Cookie: memberCookie } },
+      { method: 'POST', headers: { Cookie: aliceCookie } },
       env
     );
     const afterLogout = await app.request(
       '/api/list',
-      { headers: { Cookie: memberCookie } },
+      { headers: { Cookie: aliceCookie } },
       env
     );
     expect(afterLogout.status).toBe(401);

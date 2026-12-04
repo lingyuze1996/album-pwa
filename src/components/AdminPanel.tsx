@@ -55,6 +55,17 @@ function parsePollIntervalMs(raw?: string): number {
   return Math.min(10_000, Math.max(2000, Math.round(sec * 1000)));
 }
 
+function formatRoleLabel(role: UserRole): string {
+  switch (role) {
+    case 'admin':
+      return 'Admin';
+    case 'readwrite':
+      return 'Read & Write';
+    case 'readonly':
+      return 'Read Only';
+  }
+}
+
 export default function AdminPanel({
   currentUserId,
   onClose,
@@ -66,6 +77,7 @@ export default function AdminPanel({
   const [driveStatus, setDriveStatus] = useState<GoogleDriveStatus | null>(
     null
   );
+  const [inviteRole, setInviteRole] = useState<UserRole>('readonly');
   const [maxUses, setMaxUses] = useState(5);
   const [expiresInDays, setExpiresInDays] = useState('30');
   const [loading, setLoading] = useState(true);
@@ -289,6 +301,7 @@ export default function AdminPanel({
     try {
       const days = Number(expiresInDays);
       const res = await createInvite({
+        role: inviteRole,
         maxUses,
         expiresInDays: Number.isFinite(days) && days > 0 ? days : null,
       });
@@ -543,7 +556,12 @@ export default function AdminPanel({
         </section>
 
         <section className="admin-section">
-          <h3>Users &amp; Roles</h3>
+          <h3>Access Management (Users &amp; Roles)</h3>
+          <p className="muted small" style={{ marginTop: 0 }}>
+            <strong>Admin</strong>: full management &amp; Picker import ·{' '}
+            <strong>Read &amp; Write</strong>: view, upload &amp; delete own ·{' '}
+            <strong>Read Only</strong>: view &amp; download only
+          </p>
           {loading ? (
             <p className="muted">Loading users...</p>
           ) : users.length === 0 ? (
@@ -571,7 +589,8 @@ export default function AdminPanel({
                           handleRoleChange(u.id, e.target.value as UserRole)
                         }
                       >
-                        <option value="member">Member</option>
+                        <option value="readonly">Read Only</option>
+                        <option value="readwrite">Read &amp; Write</option>
                         <option value="admin">Admin</option>
                       </select>
                     </div>
@@ -585,6 +604,18 @@ export default function AdminPanel({
         <section className="admin-section">
           <h3>Family Invite Codes</h3>
           <form className="invite-form" onSubmit={handleCreateInvite}>
+            <label>
+              <span>Role</span>
+              <select
+                className="role-select"
+                value={inviteRole}
+                onChange={(e) => setInviteRole(e.target.value as UserRole)}
+              >
+                <option value="readonly">Read Only</option>
+                <option value="readwrite">Read &amp; Write</option>
+                <option value="admin">Admin</option>
+              </select>
+            </label>
             <label>
               <span>Max uses</span>
               <input
@@ -620,7 +651,8 @@ export default function AdminPanel({
               {invites.map((inv) => (
                 <li key={inv.code} className="invite-row">
                   <div>
-                    <code className="invite-code">{inv.code}</code>
+                    <code className="invite-code">{inv.code}</code>{' '}
+                    <em className="role-badge">{formatRoleLabel(inv.role)}</em>
                     <span className="muted small">
                       {' '}
                       · {inv.usesCount}/{inv.maxUses} used

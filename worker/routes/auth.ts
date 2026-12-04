@@ -195,7 +195,7 @@ auth.post('/register', async (c) => {
     displayName,
     passwordHash: hash,
     passwordSalt: salt,
-    role: 'member',
+    role: consumed.role,
   });
 
   await issueSessionCookie(c, user.id);

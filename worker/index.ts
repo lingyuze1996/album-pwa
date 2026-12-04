@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
-import { sessionAuth } from './middleware/auth';
+import { requireWrite, sessionAuth } from './middleware/auth';
 import admin from './routes/admin';
 import auth from './routes/auth';
 import media from './routes/get';
@@ -25,7 +25,7 @@ app.route('/api/auth', auth);
 // Protected API routes
 app.use('/api/list/*', sessionAuth);
 app.use('/api/list', sessionAuth);
-app.use('/api/upload/*', sessionAuth);
+app.use('/api/upload/*', sessionAuth, requireWrite);
 app.use('/api/media/*', sessionAuth);
 app.use('/api/admin/*', sessionAuth);
 

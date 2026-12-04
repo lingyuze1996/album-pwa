@@ -140,6 +140,12 @@ media.get('/:id/original', async (c) => {
 
 media.delete('/:id', async (c) => {
   const user = c.get('user');
+  if (user.role === 'readonly') {
+    throw new HTTPException(403, {
+      message: 'Read-only users cannot delete media.',
+    });
+  }
+
   const id = c.req.param('id');
   const row = await getMediaRowById(c.env, id);
 

@@ -143,6 +143,7 @@ export function listInvites(): Promise<{ invites: Invite[] }> {
 }
 
 export function createInvite(params: {
+  role: UserRole;
   maxUses: number;
   expiresInDays?: number | null;
 }): Promise<{ invite: Invite }> {

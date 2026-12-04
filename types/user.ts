@@ -1,4 +1,14 @@
-export type UserRole = 'admin' | 'member';
+export type UserRole = 'admin' | 'readwrite' | 'readonly';
+
+export const USER_ROLES: readonly UserRole[] = [
+  'admin',
+  'readwrite',
+  'readonly',
+] as const;
+
+export function isUserRole(value: unknown): value is UserRole {
+  return value === 'admin' || value === 'readwrite' || value === 'readonly';
+}
 
 export interface User {
   id: string;
@@ -11,6 +21,7 @@ export interface User {
 export interface Invite {
   code: string;
   createdBy: string;
+  role: UserRole;
   maxUses: number;
   usesCount: number;
   expiresAt: number | null;
