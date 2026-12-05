@@ -7,6 +7,7 @@ import {
   logout,
   register,
 } from '../actions/api';
+import { useI18n } from '../i18n/useI18n';
 
 type Props = {
   children: (props: {
@@ -18,6 +19,7 @@ type Props = {
 type AuthTab = 'login' | 'register';
 
 export default function LoginWrapper({ children }: Props) {
+  const { t, toggleLocale, formatError } = useI18n();
   const [user, setUser] = useState<User | null>(null);
   const [needsBootstrap, setNeedsBootstrap] = useState(false);
   const [checking, setChecking] = useState(true);
@@ -41,9 +43,7 @@ export default function LoginWrapper({ children }: Props) {
       })
       .catch((err) => {
         if (cancelled) return;
-        setError(
-          err instanceof Error ? err.message : 'Failed to check session.'
-        );
+        setError(formatError(err, 'Failed to check session.'));
       })
       .finally(() => {
         if (!cancelled) setChecking(false);
@@ -51,7 +51,7 @@ export default function LoginWrapper({ children }: Props) {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [formatError]);
 
   const handleSignOut = async () => {
     await logout().catch(() => {});
@@ -87,7 +87,7 @@ export default function LoginWrapper({ children }: Props) {
       }
       setPassword('');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Authentication failed.');
+      setError(formatError(err, 'Authentication failed.'));
     } finally {
       setSubmitting(false);
     }
@@ -97,7 +97,7 @@ export default function LoginWrapper({ children }: Props) {
     return (
       <div className="auth-shell">
         <div className="auth-card">
-          <p className="muted">Loading Ruby &amp; Co....</p>
+          <p className="muted">{t.loadingApp}</p>
         </div>
       </div>
     );
@@ -111,11 +111,18 @@ export default function LoginWrapper({ children }: Props) {
     <div className="auth-shell">
       <div className="auth-card">
         <div className="auth-header">
-          <h1>Ruby &amp; Co.</h1>
+          <div className="auth-header-row">
+            <h1>{t.brand}</h1>
+            <button
+              type="button"
+              className="btn-secondary lang-toggle"
+              onClick={toggleLocale}
+            >
+              {t.switchLanguageLabel}
+            </button>
+          </div>
           <p className="muted">
-            {needsBootstrap
-              ? 'First-time setup: create the administrator account.'
-              : 'Sign in or join with a family invite code.'}
+            {needsBootstrap ? t.bootstrapSubtitle : t.authSubtitle}
           </p>
         </div>
 
@@ -129,7 +136,7 @@ export default function LoginWrapper({ children }: Props) {
                 setError(null);
               }}
             >
-              Sign In
+              {t.signIn}
             </button>
             <button
               type="button"
@@ -139,7 +146,7 @@ export default function LoginWrapper({ children }: Props) {
                 setError(null);
               }}
             >
-              Join with Invite
+              {t.joinWithInvite}
             </button>
           </div>
         )}
@@ -147,13 +154,13 @@ export default function LoginWrapper({ children }: Props) {
         <form className="auth-form" onSubmit={handleSubmit}>
           {needsBootstrap && (
             <label>
-              <span>Bootstrap Key</span>
+              <span>{t.bootstrapKey}</span>
               <input
                 type="password"
                 required
                 value={bootstrapKey}
                 onChange={(e) => setBootstrapKey(e.target.value)}
-                placeholder="BOOTSTRAP_ADMIN_KEY secret"
+                placeholder={t.bootstrapKeyPlaceholder}
                 autoComplete="off"
               />
             </label>
@@ -161,20 +168,20 @@ export default function LoginWrapper({ children }: Props) {
 
           {!needsBootstrap && tab === 'register' && (
             <label>
-              <span>Invite Code</span>
+              <span>{t.inviteCode}</span>
               <input
                 type="text"
                 required
                 value={inviteCode}
                 onChange={(e) => setInviteCode(e.target.value)}
-                placeholder="XXXX-XXXX-XXXX"
+                placeholder={t.inviteCodePlaceholder}
                 autoComplete="off"
               />
             </label>
           )}
 
           <label>
-            <span>Username</span>
+            <span>{t.username}</span>
             <input
               type="text"
               required
@@ -182,28 +189,28 @@ export default function LoginWrapper({ children }: Props) {
               maxLength={32}
               value={username}
               onChange={(e) => setUsername(e.target.value)}
-              placeholder="e.g. roger"
+              placeholder={t.usernamePlaceholder}
               autoComplete="username"
             />
           </label>
 
           {(needsBootstrap || tab === 'register') && (
             <label>
-              <span>Display Name</span>
+              <span>{t.displayName}</span>
               <input
                 type="text"
                 required
                 maxLength={64}
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
-                placeholder="How your name appears on uploads"
+                placeholder={t.displayNamePlaceholder}
                 autoComplete="name"
               />
             </label>
           )}
 
           <label>
-            <span>Password</span>
+            <span>{t.password}</span>
             <input
               type="password"
               required
@@ -212,8 +219,8 @@ export default function LoginWrapper({ children }: Props) {
               onChange={(e) => setPassword(e.target.value)}
               placeholder={
                 needsBootstrap || tab === 'register'
-                  ? 'At least 8 characters'
-                  : 'Your password'
+                  ? t.passwordMinHint
+                  : t.passwordPlaceholder
               }
               autoComplete={
                 needsBootstrap || tab === 'register'
@@ -227,22 +234,25 @@ export default function LoginWrapper({ children }: Props) {
 
           <button type="submit" className="btn-primary" disabled={submitting}>
             {submitting
-              ? 'Please wait...'
+              ? t.pleaseWait
               : needsBootstrap
-                ? 'Create Admin Account'
+                ? t.createAdminAccount
                 : tab === 'login'
-                  ? 'Sign In'
-                  : 'Create Account'}
+                  ? t.signIn
+                  : t.createAccount}
           </button>
         </form>
 
-        <p className="muted small" style={{ marginTop: '1rem', marginBottom: 0, textAlign: 'center' }}>
+        <p
+          className="muted small"
+          style={{ marginTop: '1rem', marginBottom: 0, textAlign: 'center' }}
+        >
           <a href="/privacy.html" className="btn-link">
-            Privacy Policy
+            {t.privacyPolicy}
           </a>
           {' · '}
           <a href="/terms.html" className="btn-link">
-            Terms of Service
+            {t.termsOfService}
           </a>
         </p>
       </div>

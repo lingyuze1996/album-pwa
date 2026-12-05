@@ -10,6 +10,7 @@ import {
 } from './actions/api';
 import AdminPanel from './components/AdminPanel';
 import Lightbox from './components/Lightbox';
+import { useI18n } from './i18n/useI18n';
 import { getThumbnailUrl } from './utils/assetsUrlMapper';
 import { isSupportedMediaFile } from './utils/mediaProcessor';
 
@@ -26,8 +27,8 @@ interface UploadQueueItem {
   error?: string;
 }
 
-function formatDurationBadge(ms: number | null): string {
-  if (ms == null) return 'VIDEO';
+function formatDurationBadge(ms: number | null, fallback: string): string {
+  if (ms == null) return fallback;
   const totalSec = Math.round(ms / 1000);
   const mins = Math.floor(totalSec / 60);
   const secs = totalSec % 60;
@@ -35,6 +36,7 @@ function formatDurationBadge(ms: number | null): string {
 }
 
 function App({ user, onSignOut }: Props) {
+  const { t, dateLocale, toggleLocale, formatError } = useI18n();
   const [items, setItems] = useState<MediaItem[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
@@ -74,14 +76,12 @@ function App({ user, onSignOut }: Props) {
         setItems(res.items);
         setTotal(res.total);
       } catch (err) {
-        setListError(
-          err instanceof Error ? err.message : 'Failed to load media.'
-        );
+        setListError(formatError(err, 'Failed to load media.'));
       } finally {
         setLoadingList(false);
       }
     },
-    [page, pageSize]
+    [formatError, page, pageSize]
   );
 
   useEffect(() => {
@@ -129,8 +129,7 @@ function App({ user, onSignOut }: Props) {
           )
         );
       } catch (err) {
-        const message =
-          err instanceof Error ? err.message : 'Upload failed.';
+        const message = formatError(err, 'Upload failed.');
         setQueue((prev) =>
           prev.map((q) =>
             q.localId === entry.localId
@@ -160,17 +159,17 @@ function App({ user, onSignOut }: Props) {
   const canWrite = user.role === 'admin' || user.role === 'readwrite';
   const roleLabel =
     user.role === 'admin'
-      ? 'Admin'
+      ? t.roleAdmin
       : user.role === 'readwrite'
-        ? 'Read & Write'
-        : 'Read Only';
+        ? t.roleReadWrite
+        : t.roleReadOnly;
 
   return (
     <div className="app-shell">
       <header className="topbar">
         <div className="brand">
-          <h1>Ruby &amp; Co.</h1>
-          <span className="muted small">{total} items</span>
+          <h1>{t.brand}</h1>
+          <span className="muted small">{t.itemCount(total)}</span>
         </div>
 
         <div className="topbar-actions">
@@ -178,17 +177,24 @@ function App({ user, onSignOut }: Props) {
             {user.displayName}
             <em className="role-badge">{roleLabel}</em>
           </span>
+          <button
+            type="button"
+            className="btn-secondary lang-toggle"
+            onClick={toggleLocale}
+          >
+            {t.switchLanguageLabel}
+          </button>
           {user.role === 'admin' && (
             <button
               type="button"
               className="btn-secondary"
               onClick={() => setShowAdmin(true)}
             >
-              Admin
+              {t.adminButton}
             </button>
           )}
           <button type="button" className="btn-secondary" onClick={onSignOut}>
-            Sign Out
+            {t.signOut}
           </button>
         </div>
       </header>
@@ -224,11 +230,8 @@ function App({ user, onSignOut }: Props) {
               }}
             />
             <div>
-              <strong>Upload Photos & Videos</strong>
-              <p className="muted small">
-                Drop files here or click to choose. Originals upload directly to
-                Google Drive; thumbnails & previews cache on Cloudflare R2.
-              </p>
+              <strong>{t.uploadTitle}</strong>
+              <p className="muted small">{t.uploadSubtitle}</p>
             </div>
             <button
               type="button"
@@ -236,8 +239,8 @@ function App({ user, onSignOut }: Props) {
               onClick={() => fileInputRef.current?.click()}
             >
               {activeUploads > 0
-                ? `Uploading (${activeUploads})...`
-                : 'Choose Files'}
+                ? t.uploadingCount(activeUploads)
+                : t.chooseFiles}
             </button>
           </section>
         )}
@@ -245,16 +248,14 @@ function App({ user, onSignOut }: Props) {
         {canWrite && queue.length > 0 && (
           <section className="upload-queue">
             <div className="queue-header">
-              <span className="small">
-                Upload Activity ({queue.length})
-              </span>
+              <span className="small">{t.uploadActivity(queue.length)}</span>
               {activeUploads === 0 && (
                 <button
                   type="button"
                   className="btn-link"
                   onClick={() => setQueue([])}
                 >
-                  Clear
+                  {t.clear}
                 </button>
               )}
             </div>
@@ -264,11 +265,11 @@ function App({ user, onSignOut }: Props) {
                   <div className="queue-row">
                     <span className="queue-name">{item.name}</span>
                     <span className="small muted">
-                      {item.stage === 'processing' && 'Preparing preview...'}
+                      {item.stage === 'processing' && t.stageProcessing}
                       {item.stage === 'uploading' && `${item.percent}%`}
-                      {item.stage === 'finalizing' && 'Verifying...'}
-                      {item.stage === 'done' && 'Done'}
-                      {item.stage === 'error' && (item.error || 'Failed')}
+                      {item.stage === 'finalizing' && t.stageFinalizing}
+                      {item.stage === 'done' && t.stageDone}
+                      {item.stage === 'error' && (item.error || t.stageFailed)}
                     </span>
                   </div>
                   {item.stage !== 'error' && (
@@ -290,7 +291,7 @@ function App({ user, onSignOut }: Props) {
         <section className="gallery-section">
           <div className="gallery-controls">
             <label className="small">
-              Per page:
+              {t.perPage}
               <select
                 value={pageSize}
                 onChange={(e) => {
@@ -312,27 +313,25 @@ function App({ user, onSignOut }: Props) {
                 disabled={page <= 1}
                 onClick={() => setPage((p) => Math.max(1, p - 1))}
               >
-                Prev
+                {t.prev}
               </button>
-              <span className="small muted">
-                Page {page} of {totalPages}
-              </span>
+              <span className="small muted">{t.pageOf(page, totalPages)}</span>
               <button
                 type="button"
                 className="btn-secondary"
                 disabled={page >= totalPages}
                 onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
               >
-                Next
+                {t.next}
               </button>
             </div>
           </div>
 
           {loadingList && items.length === 0 ? (
-            <p className="muted empty-state">Loading timeline...</p>
+            <p className="muted empty-state">{t.loadingTimeline}</p>
           ) : items.length === 0 ? (
             <p className="muted empty-state">
-              No photos or videos yet. Upload your first memories above!
+              {canWrite ? t.emptyTimelineWrite : t.emptyTimelineReadOnly}
             </p>
           ) : (
             <div className="media-grid">
@@ -359,13 +358,17 @@ function App({ user, onSignOut }: Props) {
 
                   {item.mediaKind === 'video' && (
                     <span className="video-badge">
-                      ▶ {formatDurationBadge(item.durationMs)}
+                      ▶{' '}
+                      {formatDurationBadge(
+                        item.durationMs,
+                        t.videoBadgeFallback
+                      )}
                     </span>
                   )}
 
                   <div className="tile-overlay">
                     <span className="tile-date">
-                      {new Date(item.takenAt).toLocaleDateString()}
+                      {new Date(item.takenAt).toLocaleDateString(dateLocale)}
                     </span>
                     <span className="tile-uploader">{item.uploaderName}</span>
                   </div>

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { MediaItem } from '../../types/metadata';
+import { useI18n } from '../i18n/useI18n';
 import { getOriginalUrl, getPreviewUrl } from '../utils/assetsUrlMapper';
 
 type Props = {
@@ -37,6 +38,7 @@ export default function Lightbox({
   onNavigate,
   onDelete,
 }: Props) {
+  const { t, dateLocale } = useI18n();
   const item = items[index];
   const [deleting, setDeleting] = useState(false);
   const [fallbackOriginal, setFallbackOriginal] = useState(false);
@@ -61,7 +63,7 @@ export default function Lightbox({
   if (!item) return null;
 
   const handleDeleteClick = async () => {
-    if (!window.confirm(`Delete "${item.name}"? It will be moved to Google Drive Trash.`)) {
+    if (!window.confirm(t.deleteConfirm(item.name))) {
       return;
     }
     setDeleting(true);
@@ -92,7 +94,7 @@ export default function Lightbox({
               href={getOriginalUrl(item.id, true)}
               download={item.name}
             >
-              Download Original
+              {t.downloadOriginal}
             </a>
             {item.canDelete && (
               <button
@@ -101,16 +103,16 @@ export default function Lightbox({
                 disabled={deleting}
                 onClick={handleDeleteClick}
               >
-                {deleting ? 'Deleting...' : 'Delete'}
+                {deleting ? t.deleting : t.delete}
               </button>
             )}
             <button
               type="button"
               className="btn-secondary"
               onClick={onClose}
-              aria-label="Close"
+              aria-label={t.close}
             >
-              Close
+              {t.close}
             </button>
           </div>
         </div>
@@ -121,7 +123,7 @@ export default function Lightbox({
               type="button"
               className="lightbox-nav prev"
               onClick={() => onNavigate(index - 1)}
-              aria-label="Previous"
+              aria-label={t.prev}
             >
               ‹
             </button>
@@ -155,7 +157,7 @@ export default function Lightbox({
               type="button"
               className="lightbox-nav next"
               onClick={() => onNavigate(index + 1)}
-              aria-label="Next"
+              aria-label={t.next}
             >
               ›
             </button>
@@ -163,8 +165,10 @@ export default function Lightbox({
         </div>
 
         <div className="lightbox-meta">
-          <span>Uploaded by {item.uploaderName}</span>
-          <span>Taken {new Date(item.takenAt).toLocaleString()}</span>
+          <span>{t.uploadedBy(item.uploaderName)}</span>
+          <span>
+            {t.takenAt(new Date(item.takenAt).toLocaleString(dateLocale))}
+          </span>
           <span>{formatBytes(item.size)}</span>
           {item.width && item.height && (
             <span>

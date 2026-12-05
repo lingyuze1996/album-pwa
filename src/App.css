@@ -90,9 +90,22 @@
   padding: 1.75rem;
 }
 
+.auth-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.35rem;
+}
+
 .auth-header h1 {
-  margin: 0 0 0.35rem;
+  margin: 0;
   font-size: 1.6rem;
+}
+
+.lang-toggle {
+  padding: 0.35rem 0.7rem;
+  font-size: 0.85rem;
 }
 
 .auth-header p {

@@ -16,6 +16,7 @@ import {
   type GoogleDriveStatus,
   type PickerSession,
 } from '../actions/api';
+import { useI18n } from '../i18n/useI18n';
 
 type Props = {
   currentUserId: string;
@@ -55,22 +56,12 @@ function parsePollIntervalMs(raw?: string): number {
   return Math.min(10_000, Math.max(2000, Math.round(sec * 1000)));
 }
 
-function formatRoleLabel(role: UserRole): string {
-  switch (role) {
-    case 'admin':
-      return 'Admin';
-    case 'readwrite':
-      return 'Read & Write';
-    case 'readonly':
-      return 'Read Only';
-  }
-}
-
 export default function AdminPanel({
   currentUserId,
   onClose,
   onImported,
 }: Props) {
+  const { t, dateLocale, formatError } = useI18n();
   const [users, setUsers] = useState<User[]>([]);
   const [updatingUserId, setUpdatingUserId] = useState<string | null>(null);
   const [invites, setInvites] = useState<Invite[]>([]);
@@ -97,6 +88,17 @@ export default function AdminPanel({
 
   const pollTimerRef = useRef<number | null>(null);
   const cancelledRef = useRef(false);
+
+  const formatRoleLabel = (role: UserRole): string => {
+    switch (role) {
+      case 'admin':
+        return t.roleAdmin;
+      case 'readwrite':
+        return t.roleReadWrite;
+      case 'readonly':
+        return t.roleReadOnly;
+    }
+  };
 
   const clearPollTimer = () => {
     if (pollTimerRef.current !== null) {
@@ -125,13 +127,11 @@ export default function AdminPanel({
       setInvites(invRes.invites);
       setDriveStatus(statusRes);
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'Failed to load admin data.'
-      );
+      setError(formatError(err, 'Failed to load admin data.'));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [formatError]);
 
   useEffect(() => {
     loadData();
@@ -169,7 +169,7 @@ export default function AdminPanel({
             }
           } catch (err) {
             progress.failed += 1;
-            const msg = err instanceof Error ? err.message : 'Import failed';
+            const msg = formatError(err, 'Import failed');
             progress.errors.push(`${item.mediaFile.filename}: ${msg}`);
           }
 
@@ -186,13 +186,11 @@ export default function AdminPanel({
           loadData();
         }
       } catch (err) {
-        setPickerError(
-          err instanceof Error ? err.message : 'Failed to import picked items.'
-        );
+        setPickerError(formatError(err, 'Failed to import picked items.'));
         setPickerPhase('idle');
       }
     },
-    [loadData, onImported]
+    [formatError, loadData, onImported]
   );
 
   const schedulePoll = useCallback(
@@ -217,15 +215,13 @@ export default function AdminPanel({
         } catch (err) {
           if (cancelledRef.current) return;
           setPickerError(
-            err instanceof Error
-              ? err.message
-              : 'Failed while polling Google Photos Picker session.'
+            formatError(err, 'Failed while polling Google Photos Picker session.')
           );
           setPickerPhase('idle');
         }
       }, intervalMs);
     },
-    [runPickerImport]
+    [formatError, runPickerImport]
   );
 
   const handleStartPicker = async (source?: 'user' | 'owner') => {
@@ -246,11 +242,7 @@ export default function AdminPanel({
       );
       schedulePoll(session.id, intervalMs);
     } catch (err) {
-      setPickerError(
-        err instanceof Error
-          ? err.message
-          : 'Failed to start Google Photos Picker.'
-      );
+      setPickerError(formatError(err, 'Failed to start Google Photos Picker.'));
       setPickerPhase('idle');
     }
   };
@@ -261,11 +253,7 @@ export default function AdminPanel({
       await disconnectUserPicker();
       await loadData();
     } catch (err) {
-      setPickerError(
-        err instanceof Error
-          ? err.message
-          : 'Failed to disconnect Google Photos.'
-      );
+      setPickerError(formatError(err, 'Failed to disconnect Google Photos.'));
     }
   };
 
@@ -286,9 +274,7 @@ export default function AdminPanel({
       const { user: updated } = await updateUserRole(userId, nextRole);
       setUsers((prev) => prev.map((u) => (u.id === updated.id ? updated : u)));
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'Failed to update user role.'
-      );
+      setError(formatError(err, 'Failed to update user role.'));
     } finally {
       setUpdatingUserId(null);
     }
@@ -307,9 +293,7 @@ export default function AdminPanel({
       });
       setInvites((prev) => [res.invite, ...prev]);
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'Failed to create invite code.'
-      );
+      setError(formatError(err, 'Failed to create invite code.'));
     } finally {
       setCreating(false);
     }
@@ -320,9 +304,7 @@ export default function AdminPanel({
       await deleteInvite(code);
       setInvites((prev) => prev.filter((i) => i.code !== code));
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'Failed to revoke invite code.'
-      );
+      setError(formatError(err, 'Failed to revoke invite code.'));
     }
   };
 
@@ -357,22 +339,22 @@ export default function AdminPanel({
     >
       <div className="admin-modal" onClick={(e) => e.stopPropagation()}>
         <div className="admin-header">
-          <h2>Admin Panel</h2>
+          <h2>{t.adminPanelTitle}</h2>
           <button type="button" className="btn-secondary" onClick={onClose}>
-            Close
+            {t.close}
           </button>
         </div>
 
         {error && <div className="error-banner">{error}</div>}
 
         <section className="admin-section">
-          <h3>Google Drive Storage (2 TB Pool)</h3>
+          <h3>{t.googleDriveHeading}</h3>
           {loading ? (
-            <p className="muted">Checking Google Drive connection...</p>
+            <p className="muted">{t.checkingDrive}</p>
           ) : driveStatus?.connected ? (
             <div className="drive-status ok">
               <div className="drive-status-row">
-                <strong>Connected</strong>
+                <strong>{t.connected}</strong>
                 {driveStatus.account?.emailAddress && (
                   <span className="muted">
                     {driveStatus.account.emailAddress}
@@ -388,24 +370,24 @@ export default function AdminPanel({
                     />
                   </div>
                   <p className="muted small">
-                    {formatQuotaBytes(driveStatus.storageQuota?.usage)} used of{' '}
-                    {formatQuotaBytes(driveStatus.storageQuota?.limit)} (
-                    {quotaPct}%)
+                    {t.storageUsage(
+                      formatQuotaBytes(driveStatus.storageQuota?.usage),
+                      formatQuotaBytes(driveStatus.storageQuota?.limit),
+                      quotaPct
+                    )}
                   </p>
                 </>
               )}
             </div>
           ) : (
             <div className="drive-status warn">
-              <p>
-                {driveStatus?.error || 'Google Drive is not connected yet.'}
-              </p>
+              <p>{driveStatus?.error || t.driveNotConnected}</p>
               {driveStatus?.configured && (
                 <a
                   className="btn-primary inline-btn"
                   href="/api/admin/google/connect"
                 >
-                  Connect Google Account
+                  {t.connectGoogleAccount}
                 </a>
               )}
             </div>
@@ -413,14 +395,11 @@ export default function AdminPanel({
         </section>
 
         <section className="admin-section">
-          <h3>Import from Google Photos</h3>
+          <h3>{t.pickerHeading}</h3>
           {loading ? (
-            <p className="muted">Checking Photos Picker permission...</p>
+            <p className="muted">{t.checkingPicker}</p>
           ) : !driveStatus?.connected ? (
-            <p className="muted small">
-              Connect the shared Google Drive storage above before importing
-              from Google Photos.
-            </p>
+            <p className="muted small">{t.pickerNeedDrive}</p>
           ) : (
             <div className="picker-box">
               {pickerError && <div className="error-banner">{pickerError}</div>}
@@ -429,8 +408,8 @@ export default function AdminPanel({
                 <>
                   <p className="muted small" style={{ marginTop: 0 }}>
                     {driveStatus.userPickerConnected
-                      ? 'Signed in with your personal Google Photos account (~1 hour session). Selected items are copied into the shared Google Drive and cached in R2.'
-                      : 'Sign in with your own Google Photos account to import your photos into the shared Google Drive, or use the owner account if enabled.'}
+                      ? t.pickerUserConnectedDesc
+                      : t.pickerNotConnectedDesc}
                   </p>
                   <div className="invite-actions" style={{ flexWrap: 'wrap' }}>
                     {driveStatus.userPickerConnected ? (
@@ -440,20 +419,20 @@ export default function AdminPanel({
                           className="btn-primary"
                           onClick={() => handleStartPicker('user')}
                         >
-                          Pick &amp; Import from My Google Photos
+                          {t.pickFromMyPhotos}
                         </button>
                         <a
                           className="btn-secondary"
                           href="/api/admin/picker/connect"
                         >
-                          Switch Google Account
+                          {t.switchGoogleAccount}
                         </a>
                         <button
                           type="button"
                           className="btn-secondary"
                           onClick={handleDisconnectUserPicker}
                         >
-                          Disconnect
+                          {t.disconnect}
                         </button>
                       </>
                     ) : (
@@ -462,7 +441,7 @@ export default function AdminPanel({
                           className="btn-primary"
                           href="/api/admin/picker/connect"
                         >
-                          Sign in with My Google Photos
+                          {t.signInMyPhotos}
                         </a>
                         {driveStatus.ownerPickerEnabled && (
                           <button
@@ -470,7 +449,7 @@ export default function AdminPanel({
                             className="btn-secondary"
                             onClick={() => handleStartPicker('owner')}
                           >
-                            Import from Owner Google Photos
+                            {t.importFromOwnerPhotos}
                           </button>
                         )}
                       </>
@@ -480,15 +459,13 @@ export default function AdminPanel({
               )}
 
               {pickerPhase === 'starting' && (
-                <p className="muted small">Creating Google Photos session...</p>
+                <p className="muted small">{t.pickerStarting}</p>
               )}
 
               {pickerPhase === 'picking' && pickerSession && (
                 <div className="picker-waiting">
                   <p className="small" style={{ marginTop: 0 }}>
-                    Select your photos in Google Photos and tap{' '}
-                    <strong>Done</strong>. If the tab did not open
-                    automatically, tap below:
+                    {t.pickerWaiting}
                   </p>
                   <div className="invite-actions">
                     <a
@@ -497,14 +474,14 @@ export default function AdminPanel({
                       target="_blank"
                       rel="noopener noreferrer"
                     >
-                      Open Google Photos Picker
+                      {t.openPhotosPicker}
                     </a>
                     <button
                       type="button"
                       className="btn-secondary"
                       onClick={handleCancelPicker}
                     >
-                      Cancel
+                      {t.cancel}
                     </button>
                   </div>
                 </div>
@@ -516,8 +493,16 @@ export default function AdminPanel({
                     <div className="queue-row">
                       <span className="small">
                         {pickerPhase === 'importing'
-                          ? `Importing ${importProgress.processed + 1} of ${importProgress.total}: ${importProgress.currentName}`
-                          : `Finished — ${importProgress.imported} imported, ${importProgress.skipped} skipped, ${importProgress.failed} failed`}
+                          ? t.pickerImporting(
+                              importProgress.processed + 1,
+                              importProgress.total,
+                              importProgress.currentName
+                            )
+                          : t.pickerFinished(
+                              importProgress.imported,
+                              importProgress.skipped,
+                              importProgress.failed
+                            )}
                       </span>
                       <span className="small muted">{importPct}%</span>
                     </div>
@@ -546,7 +531,7 @@ export default function AdminPanel({
                           )
                         }
                       >
-                        Import More Photos
+                        {t.importMorePhotos}
                       </button>
                     )}
                   </div>
@@ -556,16 +541,14 @@ export default function AdminPanel({
         </section>
 
         <section className="admin-section">
-          <h3>Access Management (Users &amp; Roles)</h3>
+          <h3>{t.accessMgmtHeading}</h3>
           <p className="muted small" style={{ marginTop: 0 }}>
-            <strong>Admin</strong>: full management &amp; Picker import ·{' '}
-            <strong>Read &amp; Write</strong>: view, upload &amp; delete own ·{' '}
-            <strong>Read Only</strong>: view &amp; download only
+            {t.accessMgmtLegend}
           </p>
           {loading ? (
-            <p className="muted">Loading users...</p>
+            <p className="muted">{t.loadingUsers}</p>
           ) : users.length === 0 ? (
-            <p className="muted">No users found.</p>
+            <p className="muted">{t.noUsersFound}</p>
           ) : (
             <ul className="invite-list">
               {users.map((u) => {
@@ -576,22 +559,22 @@ export default function AdminPanel({
                       <strong>{u.displayName}</strong>{' '}
                       <span className="muted small">
                         @{u.username}
-                        {isSelf ? ' (You)' : ''}
+                        {isSelf ? t.youSuffix : ''}
                       </span>
                     </div>
                     <div className="invite-actions">
                       <select
                         className="role-select"
-                        aria-label={`Role for ${u.username}`}
+                        aria-label={t.roleForUser(u.username)}
                         value={u.role}
                         disabled={isSelf || updatingUserId === u.id}
                         onChange={(e) =>
                           handleRoleChange(u.id, e.target.value as UserRole)
                         }
                       >
-                        <option value="readonly">Read Only</option>
-                        <option value="readwrite">Read &amp; Write</option>
-                        <option value="admin">Admin</option>
+                        <option value="readonly">{t.roleReadOnly}</option>
+                        <option value="readwrite">{t.roleReadWrite}</option>
+                        <option value="admin">{t.roleAdmin}</option>
                       </select>
                     </div>
                   </li>
@@ -602,22 +585,22 @@ export default function AdminPanel({
         </section>
 
         <section className="admin-section">
-          <h3>Family Invite Codes</h3>
+          <h3>{t.invitesHeading}</h3>
           <form className="invite-form" onSubmit={handleCreateInvite}>
             <label>
-              <span>Role</span>
+              <span>{t.roleLabel}</span>
               <select
                 className="role-select"
                 value={inviteRole}
                 onChange={(e) => setInviteRole(e.target.value as UserRole)}
               >
-                <option value="readonly">Read Only</option>
-                <option value="readwrite">Read &amp; Write</option>
-                <option value="admin">Admin</option>
+                <option value="readonly">{t.roleReadOnly}</option>
+                <option value="readwrite">{t.roleReadWrite}</option>
+                <option value="admin">{t.roleAdmin}</option>
               </select>
             </label>
             <label>
-              <span>Max uses</span>
+              <span>{t.maxUsesLabel}</span>
               <input
                 type="number"
                 min={1}
@@ -629,23 +612,23 @@ export default function AdminPanel({
               />
             </label>
             <label>
-              <span>Expires in (days, optional)</span>
+              <span>{t.expiresDaysLabel}</span>
               <input
                 type="number"
                 min={0}
                 max={365}
                 value={expiresInDays}
                 onChange={(e) => setExpiresInDays(e.target.value)}
-                placeholder="Never"
+                placeholder={t.neverPlaceholder}
               />
             </label>
             <button type="submit" className="btn-primary" disabled={creating}>
-              {creating ? 'Creating...' : 'Generate Code'}
+              {creating ? t.creating : t.generateCode}
             </button>
           </form>
 
           {invites.length === 0 ? (
-            <p className="muted">No invite codes yet.</p>
+            <p className="muted">{t.noInvitesYet}</p>
           ) : (
             <ul className="invite-list">
               {invites.map((inv) => (
@@ -655,10 +638,14 @@ export default function AdminPanel({
                     <em className="role-badge">{formatRoleLabel(inv.role)}</em>
                     <span className="muted small">
                       {' '}
-                      · {inv.usesCount}/{inv.maxUses} used
+                      · {t.inviteUsage(inv.usesCount, inv.maxUses)} ·{' '}
                       {inv.expiresAt
-                        ? ` · expires ${new Date(inv.expiresAt).toLocaleDateString()}`
-                        : ' · no expiry'}
+                        ? t.inviteExpires(
+                            new Date(inv.expiresAt).toLocaleDateString(
+                              dateLocale
+                            )
+                          )
+                        : t.inviteNoExpiry}
                     </span>
                   </div>
                   <div className="invite-actions">
@@ -667,14 +654,14 @@ export default function AdminPanel({
                       className="btn-secondary"
                       onClick={() => handleCopy(inv.code)}
                     >
-                      {copiedCode === inv.code ? 'Copied' : 'Copy'}
+                      {copiedCode === inv.code ? t.copied : t.copy}
                     </button>
                     <button
                       type="button"
                       className="btn-danger"
                       onClick={() => handleDeleteInvite(inv.code)}
                     >
-                      Revoke
+                      {t.revoke}
                     </button>
                   </div>
                 </li>
